@@ -132,7 +132,17 @@ app.post('/internal/connect', requireInternal, async (req, res) => {
     const result = await runtime.manager.connect({ phoneNumber: method === 'text' ? phoneNumber : '' });
     res.json({ ok: true, result, ...publicStatus(runtime) });
   } catch (error) {
-    res.status(503).json({ ok: false, error: String(error?.message || 'Koneksi WhatsApp gagal.').slice(0, 240), attempts: error.attempts || [] });
+    const attempts = Array.isArray(error?.attempts) ? error.attempts : [];
+    const detail = attempts.map(item => {
+      const name = String(item?.engine || 'mesin');
+      if (item?.skipped) return name + ': belum diaktifkan';
+      return name + ': ' + String(item?.reason || (item?.ok ? 'berhasil' : 'gagal')).slice(0, 180);
+    }).join(' | ');
+    console.error('[whatsapp-connect-failed]', detail || String(error?.message || 'Koneksi gagal.'));
+    const message = detail
+      ? 'Koneksi WhatsApp gagal — ' + detail
+      : String(error?.message || 'Koneksi WhatsApp gagal.');
+    res.status(503).json({ ok: false, error: message.slice(0, 700), attempts });
   }
 });
 app.post('/internal/logout', requireInternal, async (req, res) => {
