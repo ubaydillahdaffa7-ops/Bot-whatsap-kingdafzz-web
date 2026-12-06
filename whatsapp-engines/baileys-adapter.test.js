@@ -16,6 +16,34 @@ const waitFor = async predicate => {
   throw new Error('Timed out waiting for adapter event');
 };
 
+test('uses the live WhatsApp Web revision before the Baileys repository fallback', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dafzz-wa-live-version-'));
+  let socketOptions;
+  let fallbackCalled = false;
+  const adapter = createBaileysAdapter({
+    dataDir,
+    loadDependencies: async () => ({
+      useMultiFileAuthState: async () => ({ state: { creds: { registered: false } }, saveCreds: async () => {} }),
+      fetchLatestWaWebVersion: async () => ({ version: [2, 3000, 1234567890], isLatest: true }),
+      fetchLatestBaileysVersion: async () => { fallbackCalled = true; return { version: [2, 3000, 1111111111], isLatest: true }; },
+      QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
+      makeWASocket: options => {
+        socketOptions = options;
+        socket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
+        setImmediate(() => socket.ev.emit('connection.update', { qr: 'live-version-qr' }));
+        return socket;
+      }
+    })
+  });
+  try {
+    const result = await adapter.start({ tenantId: 'tenant-live-version', saveSession: async () => {} });
+    assert.equal(result.pending, true);
+    assert.deepEqual(socketOptions.version, [2, 3000, 1234567890]);
+    assert.equal(fallbackCalled, false);
+    await adapter.stop();
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
 test('QR mode returns a pending state and exposes the QR after library update', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dafzz-wa-qr-'));
   let socket;
