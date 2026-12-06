@@ -86,6 +86,13 @@ export function createOpenWaAdapter({
         ...(session ? { sessionData: session } : {}),
         ...(phoneNumber ? { linkCode: String(phoneNumber).replace(/\D/g, '') } : {})
       });
+      // If the manager times out and advances to another engine, close a client
+      // that finishes launching later instead of leaving a Chromium process behind.
+      resultPromise.then(value => {
+        if (myGeneration !== generation) {
+          Promise.resolve(value?.stop?.()).catch(error => onError(error, 'late-start-cleanup'));
+        }
+      }, () => {});
       resultPromise.catch(error => {
         if (myGeneration !== generation) return;
         lastError = error?.message || 'open-wa gagal dimulai.'; status = 'error'; publish();
@@ -101,7 +108,7 @@ export function createOpenWaAdapter({
       if (first.kind === 'pending' && first.value?.cancelled) throw new Error('Startup open-wa dibatalkan.');
       if (first.kind === 'pending') {
         resultPromise.then(value => {
-          if (myGeneration !== generation) { value?.stop?.(); return; }
+          if (myGeneration !== generation) return;
           client = value; connected = true; status = 'connected'; qr = ''; pairingCode = ''; lastError = ''; publish();
           onEngineEvent({ type: 'connected', engine: 'open-wa' });
           client.onMessage?.(message => Promise.resolve(onMessages(message, client)).catch(error => onError(error, 'message')));
