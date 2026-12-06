@@ -1,11 +1,33 @@
-// Keep Chromium-backed WhatsApp engines mutually exclusive on small Render instances.
-export function createBrowserEngineGuard() {
+import fs from 'node:fs/promises';
+
+// Chromium-backed adapters are too memory-heavy for small worker containers.
+// Render Free is 512 MiB; keep these engines disabled there to avoid OOM restarts.
+async function readContainerMemoryLimit() {
+  for (const file of ['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes']) {
+    try {
+      const raw = (await fs.readFile(file, 'utf8')).trim();
+      if (raw === 'max') return Infinity;
+      const value = Number(raw);
+      if (Number.isFinite(value) && value > 0 && value < 2 ** 60) return value;
+    } catch {}
+  }
+  return null;
+}
+
+export function createBrowserEngineGuard({
+  getMemoryLimitBytes = readContainerMemoryLimit,
+  minimumMemoryBytes = 768 * 1024 * 1024
+} = {}) {
   let active = null;
 
   function wrap(engine, adapter) {
     const token = Symbol(engine);
     return {
       async start(options) {
+        const limit = await getMemoryLimitBytes();
+        if (limit !== null && limit < minimumMemoryBytes) {
+          throw new Error(`Mesin ${engine} dilewati: batas RAM container ${Math.round(limit / 1048576)} MiB terlalu kecil untuk Chromium; Baileys tetap menjadi mesin utama.`);
+        }
         if (active && active.token !== token) {
           throw new Error(`Mesin browser ${active.engine} masih aktif; ${engine} dilewati untuk mencegah RAM penuh.`);
         }
