@@ -179,13 +179,31 @@ export function createWhatsAppEngineManager({
     });
   }
 
+  async function clearSession() {
+    return serialize(async () => {
+      ++generation;
+      const previous = active;
+      active = null;
+      if (previous?.adapter?.clearSession) {
+        await previous.adapter.clearSession();
+      } else if (previous) {
+        try { await previous.adapter.stop({ reason: 'logout' }); } catch {}
+      }
+      for (const id of ENGINE_ORDER) {
+        await removeSession(tenantId, `whatsapp:${id}:auth`);
+      }
+      publish({ status: 'logged-out', activeEngine: null, lastError: '' });
+      return { ...state, attempts: [...state.attempts] };
+    });
+  }
+
   async function sendText(chatId, message) {
     if (!active || typeof active.adapter.sendText !== 'function') throw new Error('WhatsApp belum terhubung melalui mesin aktif.');
     return active.adapter.sendText(chatId, message);
   }
 
   return {
-    register, connect, failover, disconnect, sendText,
+    register, connect, failover, disconnect, clearSession, sendText,
     getStatus: () => ({ ...state, attempts: [...state.attempts] })
   };
 }
