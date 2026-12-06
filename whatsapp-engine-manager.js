@@ -120,6 +120,7 @@ export function createWhatsAppEngineManager({
     }
 
     if (attemptGeneration !== generation) {
+      if (startingEngine === id) startingEngine = null;
       try { await adapter.stop({ reason: 'superseded' }); } catch {}
       throw new Error('Percobaan koneksi dibatalkan.');
     }
