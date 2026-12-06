@@ -1,0 +1,195 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+export function createBaileysAdapter({
+  dataDir,
+  loadDependencies = async () => {
+    const baileys = await import('@whiskeysockets/baileys');
+    const qrcode = await import('qrcode');
+    return {
+      makeWASocket: baileys.default,
+      useMultiFileAuthState: baileys.useMultiFileAuthState,
+      fetchLatestBaileysVersion: baileys.fetchLatestBaileysVersion,
+      Browsers: baileys.Browsers,
+      QRCode: qrcode.default || qrcode
+    };
+  },
+  onConnectionUpdate = () => {},
+  onMessages = () => {},
+  onGroupParticipantsUpdate = () => {},
+  onStateChange = () => {}
+} = {}) {
+  if (!dataDir) throw new Error('dataDir wajib disediakan untuk adapter Baileys.');
+
+  let socket = null;
+  let startPromise = null;
+  let generation = 0;
+  let connected = false;
+  let status = 'idle';
+  let qr = '';
+  let pairingCode = '';
+  let lastError = '';
+  let activeTenantId = '';
+  let linkedPhoneNumber = '';
+
+  function authDirectory(tenantId) {
+    const tenantHash = crypto.createHash('sha256').update(String(tenantId)).digest('hex').slice(0, 24);
+    return path.join(dataDir, 'whatsapp-engine-sessions', 'baileys', tenantHash);
+  }
+  function publish(extra = {}) {
+    onStateChange({ engine: 'baileys', status, connected, qr, pairingCode, phoneNumber: linkedPhoneNumber, lastError, ...extra });
+  }
+  async function exportSession(directory) {
+    const names = await fs.readdir(directory).catch(() => []);
+    const files = {};
+    let total = 0;
+    for (const name of names) {
+      if (!/^[a-zA-Z0-9._-]+\.json$/.test(name)) continue;
+      const value = await fs.readFile(path.join(directory, name), 'utf8');
+      total += Buffer.byteLength(value, 'utf8');
+      if (total > 1500000) throw new Error('Sesi Baileys melebihi batas penyimpanan 1,5 MB.');
+      files[name] = value;
+    }
+    return files;
+  }
+  async function restoreSession(directory, snapshot) {
+    if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
+    for (const [name, value] of Object.entries(snapshot)) {
+      if (!/^[a-zA-Z0-9._-]+\.json$/.test(name) || typeof value !== 'string' || value.length > 500000) continue;
+      await fs.writeFile(path.join(directory, name), value, { mode: 0o600 });
+    }
+  }
+  async function stop({ reason = 'manual' } = {}) {
+    ++generation;
+    const current = socket;
+    socket = null;
+    connected = false;
+    qr = '';
+    pairingCode = '';
+    status = 'stopped';
+    publish({ reason });
+    if (current) { try { current.end(undefined); } catch {} }
+    if (startPromise) { await startPromise.catch(() => {}); startPromise = null; }
+  }
+
+  async function start({ tenantId, session, saveSession: persistSession, phoneNumber = '', onEngineEvent = () => {} } = {}) {
+    if (!tenantId || typeof persistSession !== 'function') throw new Error('tenantId dan penyimpan sesi wajib tersedia untuk Baileys.');
+    if (connected && socket) return { connected: true, reused: true, engine: 'baileys' };
+    if (startPromise) return startPromise;
+
+    const myGeneration = ++generation;
+    activeTenantId = String(tenantId);
+    linkedPhoneNumber = String(phoneNumber || '').replace(/\D/g, '');
+    startPromise = (async () => {
+      status = 'starting'; lastError = ''; qr = ''; pairingCode = ''; publish();
+      const deps = await loadDependencies();
+      const directory = authDirectory(tenantId);
+      await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+      const existing = await fs.readdir(directory).catch(() => []);
+      if (!existing.length) await restoreSession(directory, session);
+      const auth = await deps.useMultiFileAuthState(directory);
+      const latest = await deps.fetchLatestBaileysVersion?.().catch(() => null);
+      if (myGeneration !== generation) throw new Error('Startup Baileys dibatalkan.');
+
+      const nextSocket = deps.makeWASocket({
+        auth: auth.state,
+        ...(latest?.version ? { version: latest.version } : {}),
+        printQRInTerminal: false,
+        browser: deps.Browsers?.ubuntu ? deps.Browsers.ubuntu('DAFZZ Bot') : undefined,
+        markOnlineOnConnect: false, syncFullHistory: false, generateHighQualityLinkPreview: false
+      });
+      socket = nextSocket;
+      status = 'waiting-for-link'; publish();
+
+      nextSocket.ev.on('creds.update', async (...args) => {
+        if (myGeneration !== generation || socket !== nextSocket) return;
+        try {
+          await auth.saveCreds(...args);
+          const snapshot = await exportSession(directory);
+          if (Object.keys(snapshot).length) await persistSession(snapshot);
+        } catch (error) {
+          lastError = 'Penyimpanan sesi Baileys gagal.'; publish();
+          console.warn('[baileys-adapter-session]', error?.message || error);
+        }
+      });
+      nextSocket.ev.on('messages.upsert', event => {
+        if (myGeneration !== generation || socket !== nextSocket) return;
+        Promise.resolve(onMessages(event, nextSocket)).catch(error => console.warn('[baileys-adapter-messages]', error?.message || error));
+      });
+      nextSocket.ev.on('group-participants.update', event => {
+        if (myGeneration !== generation || socket !== nextSocket) return;
+        Promise.resolve(onGroupParticipantsUpdate(event, nextSocket)).catch(error => console.warn('[baileys-adapter-group]', error?.message || error));
+      });
+      nextSocket.ev.on('connection.update', update => {
+        if (myGeneration !== generation || socket !== nextSocket) return;
+        if (update.qr && !phoneNumber) {
+          status = 'waiting-for-link';
+          Promise.resolve(deps.QRCode?.toDataURL(update.qr, { width: 280, margin: 1, errorCorrectionLevel: 'M' }))
+            .then(value => {
+              if (myGeneration !== generation || socket !== nextSocket) return;
+              qr = value || ''; publish();
+            })
+            .catch(error => { lastError = 'QR gagal dibuat.'; publish(); console.warn('[baileys-adapter-qr]', error?.message || error); });
+        }
+        if (update.connection === 'open') {
+          connected = true; status = 'connected'; qr = ''; pairingCode = ''; lastError = '';
+          publish({ displayName: nextSocket.user?.name || nextSocket.user?.verifiedName || '' });
+          onEngineEvent({ type: 'connected', engine: 'baileys' });
+          exportSession(directory)
+            .then(value => Object.keys(value).length ? persistSession(value) : undefined)
+            .catch(error => {
+              lastError = 'Sinkronisasi sesi Baileys gagal.';
+              publish();
+              console.warn('[baileys-adapter-session]', error?.message || error);
+            });
+        }
+        if (update.connection === 'close') {
+          connected = false; qr = ''; status = 'disconnected';
+          lastError = update.lastDisconnect?.error?.message || 'Koneksi Baileys terputus.';
+          publish(); onEngineEvent({ type: 'disconnected', engine: 'baileys', reason: lastError });
+        }
+        Promise.resolve(onConnectionUpdate(update, nextSocket)).catch(error => console.warn('[baileys-adapter-status]', error?.message || error));
+      });
+
+      if (phoneNumber && !auth.state.creds?.registered) {
+        const startedAt = Date.now();
+        while (nextSocket.ws?.readyState !== 1 && Date.now() - startedAt < 45000) {
+          if (myGeneration !== generation || socket !== nextSocket) throw new Error('Startup pairing Baileys dibatalkan.');
+          if (nextSocket.ws?.readyState === 3) throw new Error('WebSocket Baileys tertutup sebelum kode pairing dibuat.');
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        if (nextSocket.ws?.readyState !== 1) throw new Error('WebSocket Baileys belum siap untuk kode pairing.');
+        const code = await nextSocket.requestPairingCode(linkedPhoneNumber);
+        if (myGeneration !== generation || socket !== nextSocket) throw new Error('Permintaan kode pairing dibatalkan.');
+        pairingCode = String(code || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+        if (!pairingCode) throw new Error('Baileys tidak mengembalikan kode pairing.');
+        status = 'waiting-for-link'; publish();
+      }
+      return { connected, pending: !connected, engine: 'baileys', qr, pairingCode, status };
+    })().catch(error => {
+      if (myGeneration === generation) {
+        connected = false; status = 'error'; lastError = error?.message || 'Baileys gagal dimulai.'; publish();
+      }
+      throw error;
+    }).finally(() => { if (myGeneration === generation) startPromise = null; });
+    return startPromise;
+  }
+
+  async function sendText(chatId, message) {
+    if (!socket || !connected) throw new Error('Baileys belum terhubung.');
+    return socket.sendMessage(String(chatId), { text: String(message || '').slice(0, 3900) });
+  }
+  async function clearSession() {
+    const tenantId = activeTenantId;
+    await stop({ reason: 'logout' });
+    if (tenantId) await fs.rm(authDirectory(tenantId), { recursive: true, force: true });
+    activeTenantId = '';
+    status = 'logged-out'; qr = ''; pairingCode = ''; connected = false; publish();
+  }
+
+  return {
+    start, stop, sendText, clearSession,
+    getStatus: () => ({ engine: 'baileys', connected, status, qr, pairingCode, phoneNumber: linkedPhoneNumber, lastError, running: Boolean(socket) })
+  };
+}
