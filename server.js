@@ -51,14 +51,14 @@ function publicStatus(runtime) {
     lastError: adapter.lastError || ''
   } : null };
 }
-async function relayInbound(engine, event) {
+async function relayInbound(tenantId, engine, event) {
   const target = String(process.env.WHATSAPP_MAIN_WEBHOOK_URL || '');
   const secret = String(process.env.WHATSAPP_MAIN_WEBHOOK_SECRET || '');
   if (!target || !secret) {
     console.warn('[inbound] Webhook utama belum dikonfigurasi; pesan masuk belum diteruskan.');
     return;
   }
-  const body = JSON.stringify({ platform: 'whatsapp', engine, event, receivedAt: new Date().toISOString() });
+  const body = JSON.stringify({ platform: 'whatsapp', tenantId, engine, event, receivedAt: new Date().toISOString() });
   if (Buffer.byteLength(body) > 500000) return;
   const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
   const response = await fetch(target, {
@@ -75,7 +75,7 @@ async function getRuntime(tenantId) {
   const runtime = { adapterStates: {} };
   const common = {
     dataDir: DATA_DIR,
-    onMessages: (event) => relayInbound(runtime.manager?.getStatus().activeEngine || 'unknown', event)
+    onMessages: (event) => relayInbound(tenantId, runtime.manager?.getStatus().activeEngine || 'unknown', event)
       .catch(error => console.warn('[inbound-relay]', error.message))
   };
   runtime.manager = createWhatsAppEngineManager({
