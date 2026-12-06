@@ -11,6 +11,7 @@ export function createBaileysAdapter({
       makeWASocket: baileys.default,
       useMultiFileAuthState: baileys.useMultiFileAuthState,
       fetchLatestBaileysVersion: baileys.fetchLatestBaileysVersion,
+      fetchLatestWaWebVersion: baileys.fetchLatestWaWebVersion,
       Browsers: baileys.Browsers,
       QRCode: qrcode.default || qrcode
     };
@@ -89,10 +90,35 @@ export function createBaileysAdapter({
       const existing = await fs.readdir(directory).catch(() => []);
       if (!existing.length) await restoreSession(directory, session);
       const auth = await deps.useMultiFileAuthState(directory);
-      const latest = await Promise.race([
-        Promise.resolve(deps.fetchLatestBaileysVersion?.()).catch(() => null),
-        new Promise(resolve => setTimeout(() => resolve(null), 8000))
-      ]);
+      const fetchVersionWithTimeout = async (fetcher, timeoutMs) => {
+        if (typeof fetcher !== 'function') return null;
+        let timer;
+        try {
+          return await Promise.race([
+            Promise.resolve().then(() => fetcher({ timeout: timeoutMs })).catch(() => null),
+            new Promise(resolve => { timer = setTimeout(() => resolve(null), timeoutMs); })
+          ]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      };
+      // WhatsApp may reject the revision published in Baileys' repository with
+      // 405. Prefer the live client_revision served by web.whatsapp.com/sw.js.
+      const liveVersion = await fetchVersionWithTimeout(deps.fetchLatestWaWebVersion, 6500);
+      let latest = liveVersion?.version && liveVersion.isLatest !== false ? liveVersion : null;
+      let versionSource = latest ? 'whatsapp-web-live' : '';
+      if (!latest) {
+        const maintainedVersion = await fetchVersionWithTimeout(deps.fetchLatestBaileysVersion, 5000);
+        if (maintainedVersion?.version) {
+          latest = maintainedVersion;
+          versionSource = maintainedVersion.isLatest === false ? 'baileys-fallback-not-latest' : 'baileys-maintainer';
+        }
+      }
+      if (latest?.version) {
+        console.info('[baileys-version]', JSON.stringify({ source: versionSource, version: latest.version }));
+      } else {
+        console.warn('[baileys-version] No remote version could be resolved; using the bundled default.');
+      }
       if (myGeneration !== generation) throw new Error('Startup Baileys dibatalkan.');
 
       const nextSocket = deps.makeWASocket({
