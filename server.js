@@ -42,7 +42,7 @@ function validTenant(value) {
 function publicStatus(runtime) {
   const state = runtime.manager.getStatus();
   const adapter = state.activeEngine ? runtime.adapterStates[state.activeEngine] : null;
-  return { ...state, connection: adapter ? {
+  return { ...state, job: runtime.connectionJob, connection: adapter ? {
     status: adapter.status || state.status,
     connected: Boolean(adapter.connected),
     qr: adapter.qr || '',
@@ -72,7 +72,7 @@ async function relayInbound(tenantId, engine, event) {
 async function getRuntime(tenantId) {
   if (runtimes.has(tenantId)) return runtimes.get(tenantId);
   await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
-  const runtime = { adapterStates: {} };
+  const runtime = { adapterStates: {}, connectionJob: { status: 'idle', startedAt: null, updatedAt: null, error: '' }, connectPromise: null };
   const common = {
     dataDir: DATA_DIR,
     onMessages: (event) => relayInbound(tenantId, runtime.manager?.getStatus().activeEngine || 'unknown', event)
@@ -129,20 +129,30 @@ app.post('/internal/connect', requireInternal, async (req, res) => {
   if (!storageReady()) return res.status(503).json({ ok: false, error: 'Supabase dan kunci enkripsi worker belum dikonfigurasi.' });
   try {
     const runtime = await getRuntime(tenantId);
-    const result = await runtime.manager.connect({ phoneNumber: method === 'text' ? phoneNumber : '' });
-    res.json({ ok: true, result, ...publicStatus(runtime) });
+    if (runtime.connectPromise) {
+      return res.status(202).json({ ok: true, accepted: true, ...publicStatus(runtime) });
+    }
+    runtime.connectionJob = { status: 'starting', startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), error: '' };
+    const work = runtime.manager.connect({ phoneNumber: method === 'text' ? phoneNumber : '' });
+    runtime.connectPromise = work;
+    work.then(result => {
+      runtime.connectionJob = { status: 'ready', startedAt: runtime.connectionJob.startedAt, updatedAt: new Date().toISOString(), error: '', engine: result.engine || 'baileys' };
+      console.log('[whatsapp-connect-ready]', tenantId, result.engine || 'baileys');
+    }).catch(error => {
+      const attempts = Array.isArray(error?.attempts) ? error.attempts : [];
+      const detail = attempts.map(item => {
+        const name = String(item?.engine || 'mesin');
+        if (item?.skipped) return name + ': belum diaktifkan';
+        return name + ': ' + String(item?.reason || (item?.ok ? 'berhasil' : 'gagal')).slice(0, 180);
+      }).join(' | ');
+      const message = detail ? 'Koneksi WhatsApp gagal — ' + detail : String(error?.message || 'Koneksi WhatsApp gagal.');
+      runtime.connectionJob = { status: 'failed', startedAt: runtime.connectionJob.startedAt, updatedAt: new Date().toISOString(), error: message.slice(0, 700) };
+      console.error('[whatsapp-connect-failed]', message);
+    }).finally(() => { runtime.connectPromise = null; });
+    return res.status(202).json({ ok: true, accepted: true, ...publicStatus(runtime) });
   } catch (error) {
-    const attempts = Array.isArray(error?.attempts) ? error.attempts : [];
-    const detail = attempts.map(item => {
-      const name = String(item?.engine || 'mesin');
-      if (item?.skipped) return name + ': belum diaktifkan';
-      return name + ': ' + String(item?.reason || (item?.ok ? 'berhasil' : 'gagal')).slice(0, 180);
-    }).join(' | ');
-    console.error('[whatsapp-connect-failed]', detail || String(error?.message || 'Koneksi gagal.'));
-    const message = detail
-      ? 'Koneksi WhatsApp gagal — ' + detail
-      : String(error?.message || 'Koneksi WhatsApp gagal.');
-    res.status(503).json({ ok: false, error: message.slice(0, 700), attempts });
+    const message = String(error?.message || 'Koneksi WhatsApp gagal.');
+    return res.status(503).json({ ok: false, error: message.slice(0, 500) });
   }
 });
 app.post('/internal/logout', requireInternal, async (req, res) => {
