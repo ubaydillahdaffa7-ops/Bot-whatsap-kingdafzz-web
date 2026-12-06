@@ -156,15 +156,20 @@ app.post('/internal/connect', requireInternal, async (req, res) => {
   if (!storageReady()) return res.status(503).json({ ok: false, error: 'Supabase dan kunci enkripsi worker belum dikonfigurasi.' });
   try {
     const runtime = await getRuntime(tenantId);
-    if (runtime.connectPromise || ['starting', 'reconnecting'].includes(runtime.connectionJob.status)) {
-      return res.status(202).json({ ok: true, accepted: true, duplicate: true, ...publicStatus(runtime) });
-    }
-    const currentStatus = runtime.manager.getStatus();
+    let currentStatus = runtime.manager.getStatus();
     if (currentStatus.status === 'connected' || runtime.connectionJob.status === 'connected') {
       return res.status(202).json({ ok: true, accepted: true, duplicate: true, ...publicStatus(runtime) });
     }
-    // A QR attempt is pending on the same Baileys socket. Stop only that live
-    // connection (never clear auth) before requesting a text pairing code.
+    if (method === 'text' && (runtime.connectPromise || ['starting', 'trying', 'switching-engine', 'reconnecting'].includes(runtime.connectionJob.status))) {
+      const pendingWork = runtime.connectPromise;
+      await runtime.manager.cancelPendingConnect('switch-to-text-pairing');
+      if (pendingWork) await pendingWork.catch(() => {});
+      runtime.connectPromise = null;
+      currentStatus = runtime.manager.getStatus();
+    } else if (runtime.connectPromise || ['starting', 'reconnecting'].includes(runtime.connectionJob.status)) {
+      return res.status(202).json({ ok: true, accepted: true, duplicate: true, ...publicStatus(runtime) });
+    }
+    // Stop a pending QR socket without clearing its saved authentication.
     if (method === 'text' && currentStatus.status === 'waiting-for-link') {
       await runtime.manager.disconnect('switch-to-text-pairing');
     } else if (currentStatus.status === 'waiting-for-link') {
