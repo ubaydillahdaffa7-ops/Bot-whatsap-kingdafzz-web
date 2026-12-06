@@ -222,3 +222,24 @@ test('a pending QR socket can be stopped and restarted with a phone number for t
   ]);
   assert.equal(calls.includes('delete-session'), false);
 });
+
+test('Baileys text pairing receives a longer startup timeout than normal QR startup', async () => {
+  const manager = createWhatsAppEngineManager({
+    tenantId: 'tenant-pairing-timeout',
+    loadSession: async () => null,
+    saveSession: async () => {},
+    startupTimeoutMs: 20,
+    pairingTimeoutMs: 140
+  });
+  manager.register('baileys', {
+    start: async options => {
+      if (options.phoneNumber) await new Promise(resolve => setTimeout(resolve, 65));
+      return { pending: true, connected: false, pairingCode: options.phoneNumber ? 'ABCD1234' : '' };
+    },
+    stop: async () => {}
+  });
+  const result = await manager.connect({ phoneNumber: '628123456789' });
+  assert.equal(result.pending, true);
+  assert.equal(result.pairingCode, 'ABCD1234');
+});
+
