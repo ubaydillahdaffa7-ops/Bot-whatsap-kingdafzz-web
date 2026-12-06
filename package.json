@@ -15,8 +15,8 @@
     "@whiskeysockets/baileys": "6.7.24",
     "express": "4.21.2",
     "qrcode": "1.5.4",
-    "whatsapp-web.js": "^1.34.4",
-    "@wppconnect-team/wppconnect": "^1.37.5",
-    "@open-wa/wa-automate": "^4.76.0"
+    "whatsapp-web.js": "^1.34.8",
+    "@wppconnect-team/wppconnect": "^2.4.8",
+    "@open-wa/wa-automate": "4.76.0"
   }
 }
