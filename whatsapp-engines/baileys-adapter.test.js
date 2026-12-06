@@ -19,6 +19,7 @@ const waitFor = async predicate => {
 test('uses the live WhatsApp Web revision before the Baileys repository fallback', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dafzz-wa-live-version-'));
   let socketOptions;
+  let socket;
   let fallbackCalled = false;
   const adapter = createBaileysAdapter({
     dataDir,
