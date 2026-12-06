@@ -60,6 +60,7 @@ export function createWhatsAppEngineManager({
 
     const sessionKey = `whatsapp:${id}:auth`;
     const session = await loadSession(tenantId, sessionKey);
+    if (attemptGeneration !== generation) throw new Error('Percobaan koneksi dibatalkan.');
     const queuedEvents = [];
     let ownerNotified = false;
     const notifyFailoverOwner = async () => {
