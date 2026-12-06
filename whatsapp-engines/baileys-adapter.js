@@ -89,7 +89,10 @@ export function createBaileysAdapter({
       const existing = await fs.readdir(directory).catch(() => []);
       if (!existing.length) await restoreSession(directory, session);
       const auth = await deps.useMultiFileAuthState(directory);
-      const latest = await deps.fetchLatestBaileysVersion?.().catch(() => null);
+      const latest = await Promise.race([
+        Promise.resolve(deps.fetchLatestBaileysVersion?.()).catch(() => null),
+        new Promise(resolve => setTimeout(() => resolve(null), 8000))
+      ]);
       if (myGeneration !== generation) throw new Error('Startup Baileys dibatalkan.');
 
       const nextSocket = deps.makeWASocket({
