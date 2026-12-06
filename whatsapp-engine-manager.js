@@ -17,6 +17,8 @@ export function createWhatsAppEngineManager({
   let failoverPromise = null;
   let connectRequest = null;
   let state = { status: 'idle', activeEngine: null, lastError: '', attempts: [] };
+  const configuredTimeout = Number(process.env.WHATSAPP_ENGINE_START_TIMEOUT_MS || 25000);
+  const startTimeoutMs = Number.isFinite(configuredTimeout) ? Math.max(12000, Math.min(60000, configuredTimeout)) : 25000;
 
   const publish = patch => {
     state = { ...state, ...patch };
@@ -78,13 +80,26 @@ export function createWhatsAppEngineManager({
     publish({ status: 'starting', activeEngine: null, lastError: '' });
     let result;
     try {
-      result = await adapter.start({
+      const startTask = Promise.resolve(adapter.start({
         ...options, tenantId, session: session ?? null,
         saveSession: payload => payload == null
           ? removeSession(tenantId, sessionKey)
           : saveSession(tenantId, sessionKey, payload),
         onEngineEvent: handleEngineEvent
-      });
+      }));
+      // Prevent a late rejection from an adapter that is stopped after its timeout.
+      startTask.catch(() => {});
+      let timeoutHandle;
+      try {
+        result = await Promise.race([
+          startTask,
+          new Promise((_, reject) => {
+            timeoutHandle = setTimeout(() => reject(new Error(`Startup ${id} melewati batas waktu ${startTimeoutMs} ms.`)), startTimeoutMs);
+          })
+        ]);
+      } finally {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
+      }
       if (!result || (result.connected !== true && result.pending !== true)) {
         throw new Error(result?.lastError || `Mesin ${id} tidak mengonfirmasi koneksi atau status penautan.`);
       }

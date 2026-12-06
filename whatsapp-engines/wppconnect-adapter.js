@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { getChromiumLaunchOptions } from './browser-runtime.js';
 
 export function createWppConnectAdapter({
   dataDir,
@@ -26,7 +27,7 @@ export function createWppConnectAdapter({
     tenantId = String(id); const myGeneration = ++generation;
     status = 'starting'; qr = ''; pairingCode = ''; lastError = ''; publish();
     startPromise = (async () => {
-      const deps = await loadDependencies();
+      const [deps, browser] = await Promise.all([loadDependencies(), getChromiumLaunchOptions()]);
       if (typeof deps.create !== 'function') throw new Error('Paket WPPConnect tidak menyediakan create().');
       const profile = path.join(dataDir, 'whatsapp-engine-sessions', 'wppconnect',
         crypto.createHash('sha256').update(tenantId).digest('hex').slice(0, 24));
@@ -60,6 +61,8 @@ export function createWppConnectAdapter({
         session: sessionId,
         tokenStore,
         headless: true,
+        puppeteerOptions: { ...browser, args: [...browser.args, '--disable-dev-shm-usage'] },
+        browserArgs: browser.args,
         logQR: false,
         catchQR: async base64 => {
           if (myGeneration !== generation) return;

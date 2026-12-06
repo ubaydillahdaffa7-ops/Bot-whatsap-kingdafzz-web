@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { getChromiumLaunchOptions } from './browser-runtime.js';
 
 export function createOpenWaAdapter({
   dataDir,
@@ -31,7 +32,7 @@ export function createOpenWaAdapter({
     tenantId = String(id); const myGeneration = ++generation;
     status = 'starting'; qr = ''; pairingCode = ''; lastError = ''; publish();
     startPromise = (async () => {
-      const deps = await loadDependencies();
+      const [deps, browser] = await Promise.all([loadDependencies(), getChromiumLaunchOptions()]);
       if (typeof deps.create !== 'function' || !deps.ev) throw new Error('Paket open-wa tidak menyediakan create() dan event bus.');
       const sessionId = sessionName(tenantId);
       const rawEncryptionKey = String(process.env.DAFZZ_ENCRYPTION_KEY || '');
@@ -79,7 +80,8 @@ export function createOpenWaAdapter({
         publish(); onEngineEvent({ type: 'disconnected', engine: 'open-wa', reason: lastError });
       });
       const resultPromise = deps.create({
-        sessionId, sessionDataPath: profile, headless: true, qrTimeout: 0, qrLogSkip: true,
+        sessionId, sessionDataPath: profile, headless: true, executablePath: browser.executablePath,
+        args: browser.args, useChrome: false, qrTimeout: 0, qrLogSkip: true,
         sessionDataEncryptionKey: derivedKey,
         ...(session ? { sessionData: session } : {}),
         ...(phoneNumber ? { linkCode: String(phoneNumber).replace(/\D/g, '') } : {})

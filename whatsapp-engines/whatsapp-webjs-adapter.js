@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { getChromiumLaunchOptions } from './browser-runtime.js';
 
 export function createWhatsAppWebJsAdapter({
   dataDir,
@@ -34,7 +35,7 @@ export function createWhatsAppWebJsAdapter({
     const myGeneration = ++generation;
     status = 'starting'; qr = ''; pairingCode = ''; lastError = ''; sessionSaved = Boolean(session?.zipBase64); publish();
     clientPromise = (async () => {
-      const deps = await loadDependencies();
+      const [deps, browser] = await Promise.all([loadDependencies(), getChromiumLaunchOptions()]);
       if (typeof deps.Client !== 'function' || typeof deps.RemoteAuth !== 'function') {
         throw new Error('Paket whatsapp-web.js harus menyediakan Client dan RemoteAuth beserta optional dependencies fs-extra, archiver, dan unzipper.');
       }
@@ -74,7 +75,7 @@ export function createWhatsAppWebJsAdapter({
           store: remoteSessionStore,
           backupSyncIntervalMs: 300000
         }),
-        puppeteer: { headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] }
+        puppeteer: { ...browser, args: [...browser.args, '--disable-dev-shm-usage'] }
       };
       if (phoneNumber) options.pairWithPhoneNumber = { phoneNumber: String(phoneNumber).replace(/\D/g, ''), showNotification: true };
       const next = new deps.Client(options);

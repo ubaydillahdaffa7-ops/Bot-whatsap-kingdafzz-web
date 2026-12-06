@@ -17,6 +17,8 @@
     "qrcode": "1.5.4",
     "whatsapp-web.js": "^1.34.8",
     "@wppconnect-team/wppconnect": "^2.4.8",
-    "@open-wa/wa-automate": "4.76.0"
+    "@open-wa/wa-automate": "4.76.0",
+    "@sparticuz/chromium": "158.0.0",
+    "puppeteer-core": "25.19.0"
   }
 }
