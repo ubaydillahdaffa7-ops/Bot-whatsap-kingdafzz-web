@@ -78,6 +78,7 @@ export function createBaileysAdapter({
   }
 
   async function start({ tenantId, session, saveSession: persistSession, phoneNumber = '', onEngineEvent = () => {} } = {}) {
+    let initialTimer = null;
     if (!tenantId || typeof persistSession !== 'function') throw new Error('tenantId dan penyimpan sesi wajib tersedia untuk Baileys.');
     if (connected && socket) return { connected: true, reused: true, engine: 'baileys' };
     if (startPromise) return startPromise;
@@ -134,6 +135,11 @@ export function createBaileysAdapter({
       socket = nextSocket;
       let resolveInitial, rejectInitial;
       let initialSettled = false;
+      let pairingTransportReadySeen = false;
+      let pairingTransportReadyResolve;
+      const pairingTransportReady = new Promise(resolve => {
+        pairingTransportReadyResolve = () => { pairingTransportReadySeen = true; resolve(); };
+      });
       const initialReady = new Promise((resolve, reject) => {
         resolveInitial = value => { if (!initialSettled) { initialSettled = true; resolve(value); } };
         rejectInitial = error => { if (!initialSettled) { initialSettled = true; reject(error); } };
@@ -141,7 +147,7 @@ export function createBaileysAdapter({
       // Pairing-code startup must be allowed to wait for the WhatsApp WebSocket.
       // QR keeps its existing 15-second startup window.
       const startupTimeoutMs = phoneNumber ? pairingStartupTimeoutMs : qrStartupTimeoutMs;
-      const initialTimer = setTimeout(() => {
+      initialTimer = setTimeout(() => {
         rejectInitial(new Error(phoneNumber
           ? `Baileys tidak berhasil menyiapkan kode pairing dalam ${Math.round(startupTimeoutMs / 1000)} detik.`
           : `Baileys tidak menerima QR atau status terhubung dalam ${Math.round(startupTimeoutMs / 1000)} detik; pindah ke mesin berikutnya.`));
@@ -172,6 +178,9 @@ export function createBaileysAdapter({
       });
       nextSocket.ev.on('connection.update', update => {
         if (myGeneration !== generation || socket !== nextSocket) return;
+        // Baileys may emit its registration QR before the public ws.readyState
+        // reflects OPEN. For phone pairing this is a usable transport-ready signal.
+        if (phoneNumber && update.qr && !pairingTransportReadySeen) pairingTransportReadyResolve();
         const closeError = update.lastDisconnect?.error;
         const closeCode = closeError?.output?.statusCode || closeError?.data?.statusCode || null;
         if (update.connection || update.qr || closeError) {
@@ -234,12 +243,17 @@ export function createBaileysAdapter({
 
       if (phoneNumber && !auth.state.creds?.registered) {
         const startedAt = Date.now();
-        while (nextSocket.ws?.readyState !== 1 && Date.now() - startedAt < pairingSocketWaitMs) {
+        while (nextSocket.ws?.readyState !== 1 && !pairingTransportReadySeen && Date.now() - startedAt < pairingSocketWaitMs) {
           if (myGeneration !== generation || socket !== nextSocket) throw new Error('Startup pairing Baileys dibatalkan.');
           if (nextSocket.ws?.readyState === 3) throw new Error('WebSocket Baileys tertutup sebelum kode pairing dibuat.');
-          await new Promise(resolve => setTimeout(resolve, 100));
+          await Promise.race([
+            new Promise(resolve => setTimeout(resolve, 100)),
+            pairingTransportReady
+          ]);
         }
-        if (nextSocket.ws?.readyState !== 1) throw new Error('WebSocket Baileys belum siap untuk kode pairing.');
+        if (nextSocket.ws?.readyState !== 1 && !pairingTransportReadySeen) {
+          throw new Error('WebSocket Baileys belum siap untuk kode pairing.');
+        }
         const code = await nextSocket.requestPairingCode(linkedPhoneNumber);
         if (myGeneration !== generation || socket !== nextSocket) throw new Error('Permintaan kode pairing dibatalkan.');
         pairingCode = String(code || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();

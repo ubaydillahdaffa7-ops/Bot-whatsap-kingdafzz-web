@@ -95,6 +95,59 @@ test('text pairing is requested only after the websocket is open', async () => {
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
 
+test('text pairing proceeds when Baileys emits QR before public ws.readyState becomes open', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dafzz-wa-code-qr-ready-'));
+  let requestedPhone = '';
+  const adapter = createBaileysAdapter({
+    dataDir,
+    pairingSocketWaitMs: 500,
+    loadDependencies: async () => ({
+      useMultiFileAuthState: async () => ({ state: { creds: { registered: false } }, saveCreds: async () => {} }),
+      makeWASocket: () => {
+        const socket = {
+          ev: new EventEmitter(),
+          ws: { readyState: 0 },
+          end: () => {},
+          requestPairingCode: async phone => { requestedPhone = phone; return 'QRREADY1234'; }
+        };
+        setTimeout(() => socket.ev.emit('connection.update', { qr: 'registration-qr' }), 20);
+        return socket;
+      }
+    })
+  });
+  try {
+    const result = await adapter.start({
+      tenantId: 'tenant-code-qr-ready',
+      phoneNumber: '6281234567890',
+      saveSession: async () => {}
+    });
+    assert.equal(requestedPhone, '6281234567890');
+    assert.equal(result.pairingCode, 'QRREADY1234');
+    assert.equal(result.pending, true);
+    await adapter.stop();
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
+test('text pairing timeout reports the WebSocket error without masking it with a timer scope error', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dafzz-wa-code-timeout-'));
+  const adapter = createBaileysAdapter({
+    dataDir,
+    pairingStartupTimeoutMs: 100,
+    pairingSocketWaitMs: 15,
+    loadDependencies: async () => ({
+      useMultiFileAuthState: async () => ({ state: { creds: { registered: false } }, saveCreds: async () => {} }),
+      makeWASocket: () => ({ ev: new EventEmitter(), ws: { readyState: 0 }, end: () => {} })
+    })
+  });
+  try {
+    await assert.rejects(
+      adapter.start({ tenantId: 'tenant-code-timeout', phoneNumber: '6281234567890', saveSession: async () => {} }),
+      /WebSocket Baileys belum siap untuk kode pairing/
+    );
+    await adapter.stop();
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
 test('connected and disconnected socket events update state and lifecycle callback', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dafzz-wa-life-'));
   let socket;
