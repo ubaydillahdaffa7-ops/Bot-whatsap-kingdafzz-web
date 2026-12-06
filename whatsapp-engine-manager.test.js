@@ -1,0 +1,167 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createWhatsAppEngineManager } from './whatsapp-engine-manager.js';
+
+test('pending Baileys link owns the slot and failover stops it before starting next engine', async () => {
+  const calls = [];
+  let notify;
+  let emit;
+  const manager = createWhatsAppEngineManager({
+    tenantId: 'tenant-1',
+    loadSession: async (_tenant, key) => { calls.push('load:' + key); return null; },
+    saveSession: async (_tenant, key) => calls.push('save:' + key),
+    notifyOwner: async event => { notify = event; }
+  });
+  manager.register('baileys', {
+    start: async options => {
+      emit = options.onEngineEvent;
+      return { pending: true, connected: false, status: 'waiting-for-link' };
+    },
+    stop: async () => calls.push('stop:baileys')
+  });
+  manager.register('whatsapp-web.js', {
+    start: async () => { calls.push('start:webjs'); return { connected: true }; },
+    stop: async () => calls.push('stop:webjs')
+  });
+
+  const result = await manager.connect();
+  assert.equal(result.pending, true);
+  assert.equal(manager.getStatus().status, 'waiting-for-link');
+  emit({ type: 'disconnected', reason: 'test-disconnect' });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(manager.getStatus().activeEngine, 'whatsapp-web.js');
+  assert.equal(manager.getStatus().status, 'connected');
+  assert.ok(calls.indexOf('stop:baileys') < calls.indexOf('start:webjs'));
+  assert.equal(notify.from, 'baileys');
+  assert.equal(notify.to, 'whatsapp-web.js');
+});
+
+test('failed adapter is stopped before the next adapter starts', async () => {
+  const calls = [];
+  const manager = createWhatsAppEngineManager({
+    tenantId: 'tenant-2',
+    loadSession: async () => null,
+    saveSession: async () => {}
+  });
+  manager.register('baileys', {
+    start: async () => { calls.push('start:baileys'); throw new Error('startup failed'); },
+    stop: async () => calls.push('stop:baileys')
+  });
+  manager.register('whatsapp-web.js', {
+    start: async () => { calls.push('start:webjs'); return { connected: true }; },
+    stop: async () => calls.push('stop:webjs')
+  });
+  await manager.connect();
+  assert.deepEqual(calls, ['start:baileys', 'stop:baileys', 'start:webjs']);
+});
+
+test('manual disconnect stops the only active engine and clears manager state', async () => {
+  const calls = [];
+  const manager = createWhatsAppEngineManager({
+    tenantId: 'tenant-3', loadSession: async () => null, saveSession: async () => {}
+  });
+  manager.register('baileys', {
+    start: async () => ({ connected: true }),
+    stop: async ({ reason }) => calls.push(reason)
+  });
+  await manager.connect();
+  await manager.disconnect('user-request');
+  assert.deepEqual(calls, ['user-request']);
+  assert.equal(manager.getStatus().status, 'idle');
+  assert.equal(manager.getStatus().activeEngine, null);
+});
+
+
+test('Owner is notified only after the replacement engine confirms connection', async () => {
+  let notifyCount = 0;
+  let backupEvent;
+  const manager = createWhatsAppEngineManager({
+    tenantId: 'tenant-notify',
+    loadSession: async () => null,
+    saveSession: async () => {},
+    notifyOwner: async () => { notifyCount += 1; }
+  });
+  manager.register('baileys', {
+    start: async options => { options.onEngineEvent({ type: 'disconnected', reason: 'test' }); return { pending: true }; },
+    stop: async () => {}
+  });
+  manager.register('whatsapp-web.js', {
+    start: async options => { backupEvent = options.onEngineEvent; return { pending: true, connected: false }; },
+    stop: async () => {}
+  });
+  await manager.connect();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(manager.getStatus().status, 'waiting-for-link');
+  assert.equal(notifyCount, 0);
+  backupEvent({ type: 'connected' });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(manager.getStatus().status, 'connected');
+  assert.equal(notifyCount, 1);
+});
+
+
+test('adapter null session payload deletes only its own tenant-scoped session slot', async () => {
+  const calls = [];
+  const manager = createWhatsAppEngineManager({
+    tenantId: 'tenant-delete-test',
+    loadSession: async () => null,
+    saveSession: async (tenant, key, payload) => calls.push(['save', tenant, key, payload]),
+    deleteSession: async (tenant, key) => calls.push(['delete', tenant, key])
+  });
+  manager.register('whatsapp-web.js', {
+    start: async options => {
+      await options.saveSession({ archive: 'encrypted-by-tenant-store' });
+      await options.saveSession(null);
+      return { pending: true, connected: false };
+    },
+    stop: async () => {}
+  });
+
+  await manager.connect();
+  assert.deepEqual(calls, [
+    ['save', 'tenant-delete-test', 'whatsapp:whatsapp-web.js:auth', { archive: 'encrypted-by-tenant-store' }],
+    ['delete', 'tenant-delete-test', 'whatsapp:whatsapp-web.js:auth']
+  ]);
+});
+
+
+test('duplicate disconnect events trigger only one failover and never start two engines together', async () => {
+  const calls = [];
+  let emitPrimary;
+  let releaseBackup;
+  let backupStarted = 0;
+  let primaryStopped = false;
+  let backupFinished = false;
+  const manager = createWhatsAppEngineManager({
+    tenantId: 'tenant-dedupe',
+    loadSession: async (_tenant, key) => ({ key }),
+    saveSession: async () => {}
+  });
+  manager.register('baileys', {
+    start: async options => { emitPrimary = options.onEngineEvent; return { pending: true }; },
+    stop: async () => { primaryStopped = true; calls.push('stop:baileys'); }
+  });
+  manager.register('whatsapp-web.js', {
+    start: async () => {
+      assert.equal(primaryStopped, true);
+      backupStarted += 1;
+      calls.push('start:webjs');
+      await new Promise(resolve => { releaseBackup = resolve; });
+      backupFinished = true;
+      return { pending: true };
+    },
+    stop: async () => calls.push('stop:webjs')
+  });
+
+  await manager.connect();
+  emitPrimary({ type: 'disconnected', reason: 'network-lost' });
+  emitPrimary({ type: 'disconnected', reason: 'duplicate-network-lost' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(backupStarted, 1);
+  assert.equal(backupFinished, false);
+  releaseBackup();
+  await new Promise(resolve => setTimeout(resolve, 15));
+  assert.equal(backupStarted, 1);
+  assert.equal(manager.getStatus().activeEngine, 'whatsapp-web.js');
+  assert.deepEqual(calls, ['stop:baileys', 'start:webjs']);
+});
