@@ -156,7 +156,18 @@ app.post('/internal/connect', requireInternal, async (req, res) => {
   if (!storageReady()) return res.status(503).json({ ok: false, error: 'Supabase dan kunci enkripsi worker belum dikonfigurasi.' });
   try {
     const runtime = await getRuntime(tenantId);
-    if (runtime.connectPromise || ['starting', 'waiting-for-link', 'connected', 'reconnecting'].includes(runtime.connectionJob.status)) {
+    if (runtime.connectPromise || ['starting', 'reconnecting'].includes(runtime.connectionJob.status)) {
+      return res.status(202).json({ ok: true, accepted: true, duplicate: true, ...publicStatus(runtime) });
+    }
+    const currentStatus = runtime.manager.getStatus();
+    if (currentStatus.status === 'connected' || runtime.connectionJob.status === 'connected') {
+      return res.status(202).json({ ok: true, accepted: true, duplicate: true, ...publicStatus(runtime) });
+    }
+    // A QR attempt is pending on the same Baileys socket. Stop only that live
+    // connection (never clear auth) before requesting a text pairing code.
+    if (method === 'text' && currentStatus.status === 'waiting-for-link') {
+      await runtime.manager.disconnect('switch-to-text-pairing');
+    } else if (currentStatus.status === 'waiting-for-link') {
       return res.status(202).json({ ok: true, accepted: true, duplicate: true, ...publicStatus(runtime) });
     }
     runtime.connectionJob = { status: 'starting', startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), error: '' };
