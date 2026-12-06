@@ -83,7 +83,19 @@ async function getRuntime(tenantId) {
     loadSession: (id, key) => loadSession(id, key),
     saveSession: (id, key, payload) => saveSession(id, key, payload),
     deleteSession: (id, key) => saveSession(id, key, null),
-    onStateChange: state => { runtime.state = state; }
+    onStateChange: state => {
+      runtime.state = state;
+      const now = new Date().toISOString();
+      if (state.status === 'connected') {
+        runtime.connectionJob = { ...runtime.connectionJob, status: 'connected', updatedAt: now, error: '' };
+      } else if (state.status === 'waiting-for-link') {
+        runtime.connectionJob = { ...runtime.connectionJob, status: 'waiting-for-link', updatedAt: now, error: '' };
+      } else if (state.status === 'switching-engine' || state.status === 'trying' || state.status === 'starting') {
+        runtime.connectionJob = { ...runtime.connectionJob, status: 'switching-engine', updatedAt: now, error: String(state.lastError || '') };
+      } else if (state.status === 'error') {
+        runtime.connectionJob = { ...runtime.connectionJob, status: 'failed', updatedAt: now, error: String(state.lastError || 'Semua mesin gagal.') };
+      }
+    }
   });
   const adapters = [
     ['baileys', createBaileysAdapter({ ...common, onStateChange: state => {
