@@ -74,6 +74,7 @@ test('connected and disconnected socket events update state and lifecycle callba
     dataDir,
     loadDependencies: async () => ({
       useMultiFileAuthState: async () => ({ state: { creds: {} }, saveCreds: async () => {} }),
+      QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
       makeWASocket: () => {
         socket = {
           ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {},
@@ -109,6 +110,7 @@ test('session snapshots include and restore JSON auth files', async () => {
         state: { creds: { registered: false } },
         saveCreds: async () => writeFile(path.join(directory, 'creds.json'), '{"registered":false}', 'utf8')
       }),
+      QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
       makeWASocket: () => {
         socket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
         setImmediate(() => socket.ev.emit('connection.update', { qr: 'session-qr' }));
@@ -135,6 +137,7 @@ test('session snapshots include and restore JSON auth files', async () => {
           assert.equal(restored, '{"registered":false}');
           return { state: { creds: { registered: false } }, saveCreds: async () => {} };
         },
+        QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
         makeWASocket: () => {
           const restoredSocket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
           setImmediate(() => restoredSocket.ev.emit('connection.update', { qr: 'restore-qr' }));
@@ -164,6 +167,7 @@ test('managed logout removes only its isolated auth directory, not legacy auth',
     dataDir,
     loadDependencies: async () => ({
       useMultiFileAuthState: async () => ({ state: { creds: {} }, saveCreds: async () => {} }),
+      QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
       makeWASocket: () => {
         const logoutSocket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
         setImmediate(() => logoutSocket.ev.emit('connection.update', { qr: 'logout-qr' }));
