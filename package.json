@@ -1,0 +1,18 @@
+{
+  "name": "bot-whatsap-kingdafzz-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js && node --check store.js && node --check whatsapp-engine-manager.js && node --check whatsapp-engines/baileys-adapter.js && node --check whatsapp-engines/whatsapp-webjs-adapter.js && node --check whatsapp-engines/wppconnect-adapter.js && node --check whatsapp-engines/open-wa-adapter.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "6.7.24",
+    "express": "4.21.2",
+    "qrcode": "1.5.4"
+  }
+}
