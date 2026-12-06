@@ -17,6 +17,7 @@ export function createWhatsAppEngineManager({
   let generation = 0;
   let failoverPromise = null;
   let connectRequest = null;
+  let startingEngine = null;
   let state = { status: 'idle', activeEngine: null, lastError: '', attempts: [] };
   const configuredTimeout = Number(process.env.WHATSAPP_ENGINE_START_TIMEOUT_MS || 18000);
   const startTimeoutMs = Number.isFinite(Number(startupTimeoutMs))
@@ -59,6 +60,7 @@ export function createWhatsAppEngineManager({
 
     const sessionKey = `whatsapp:${id}:auth`;
     const session = await loadSession(tenantId, sessionKey);
+    if (attemptGeneration !== generation) throw new Error('Percobaan koneksi dibatalkan.');
     const queuedEvents = [];
     let ownerNotified = false;
     const notifyFailoverOwner = async () => {
@@ -84,6 +86,7 @@ export function createWhatsAppEngineManager({
     };
 
     publish({ status: 'starting', activeEngine: null, lastError: '' });
+    startingEngine = id;
     let result;
     try {
       const startTask = Promise.resolve(adapter.start({
@@ -112,13 +115,16 @@ export function createWhatsAppEngineManager({
       }
     } catch (error) {
       try { await adapter.stop({ reason: 'start-failed' }); } catch {}
+      if (startingEngine === id) startingEngine = null;
       throw error;
     }
 
     if (attemptGeneration !== generation) {
+      if (startingEngine === id) startingEngine = null;
       try { await adapter.stop({ reason: 'superseded' }); } catch {}
       throw new Error('Percobaan koneksi dibatalkan.');
     }
+    if (startingEngine === id) startingEngine = null;
     active = { id, adapter };
     publish({ status: result.connected ? 'connected' : 'waiting-for-link', activeEngine: id, lastError: '' });
     for (const event of queuedEvents) handleEngineEvent(event);
@@ -202,6 +208,19 @@ export function createWhatsAppEngineManager({
     return requestFailover(reason, options);
   }
 
+  async function cancelPendingConnect(reason = 'replaced') {
+    const pending = connectRequest;
+    if (!pending) return false;
+    ++generation;
+    const target = active?.adapter || adapters.get(startingEngine || state.activeEngine || 'baileys');
+    if (target) {
+      try { await target.stop({ reason }); } catch {}
+    }
+    await pending.catch(() => {});
+    if (active?.adapter === target) active = null;
+    return true;
+  }
+
   async function disconnect(reason = 'manual') {
     return serialize(async () => {
       ++generation;
@@ -235,7 +254,7 @@ export function createWhatsAppEngineManager({
   }
 
   return {
-    register, connect, failover, disconnect, clearSession, sendText,
+    register, connect, failover, cancelPendingConnect, disconnect, clearSession, sendText,
     getStatus: () => ({ ...state, attempts: [...state.attempts] })
   };
 }
