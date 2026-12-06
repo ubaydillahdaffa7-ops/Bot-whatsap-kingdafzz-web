@@ -212,3 +212,38 @@ test('managed logout removes only its isolated auth directory, not legacy auth',
     assert.equal(await readFile(legacyFile, 'utf8'), 'legacy-session');
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
+
+test('text pairing has a longer startup window than QR while waiting for the WebSocket', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dafzz-wa-code-delay-'));
+  let socket;
+  const adapter = createBaileysAdapter({
+    dataDir,
+    qrStartupTimeoutMs: 25,
+    pairingStartupTimeoutMs: 250,
+    pairingSocketWaitMs: 180,
+    loadDependencies: async () => ({
+      useMultiFileAuthState: async () => ({ state: { creds: { registered: false } }, saveCreds: async () => {} }),
+      makeWASocket: () => {
+        socket = {
+          ev: new EventEmitter(),
+          ws: { readyState: 0 },
+          end: () => {},
+          requestPairingCode: async phone => 'PAIR-' + phone.slice(-4)
+        };
+        setTimeout(() => { socket.ws.readyState = 1; }, 65);
+        return socket;
+      }
+    })
+  });
+  try {
+    const result = await adapter.start({
+      tenantId: 'tenant-code-delay',
+      phoneNumber: '6281234567890',
+      saveSession: async () => {}
+    });
+    assert.equal(result.pairingCode, 'PAIR7890');
+    assert.equal(result.pending, true);
+    await adapter.stop();
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
