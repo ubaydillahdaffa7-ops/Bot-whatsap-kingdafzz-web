@@ -160,13 +160,13 @@ app.post('/internal/connect', requireInternal, async (req, res) => {
     if (currentStatus.status === 'connected' || runtime.connectionJob.status === 'connected') {
       return res.status(202).json({ ok: true, accepted: true, duplicate: true, ...publicStatus(runtime) });
     }
-    if (method === 'text' && (runtime.connectPromise || ['starting', 'trying', 'switching-engine', 'reconnecting'].includes(runtime.connectionJob.status))) {
+    if (method === 'text' && (runtime.connectPromise || ['starting', 'trying', 'reconnecting'].includes(runtime.connectionJob.status))) {
       const pendingWork = runtime.connectPromise;
       await runtime.manager.cancelPendingConnect('switch-to-text-pairing');
       if (pendingWork) await pendingWork.catch(() => {});
       runtime.connectPromise = null;
       currentStatus = runtime.manager.getStatus();
-    } else if (runtime.connectPromise || ['starting', 'reconnecting'].includes(runtime.connectionJob.status)) {
+    } else if (runtime.connectPromise || ['starting', 'reconnecting', 'switching-engine'].includes(runtime.connectionJob.status)) {
       return res.status(202).json({ ok: true, accepted: true, duplicate: true, ...publicStatus(runtime) });
     }
     // Stop a pending QR socket without clearing its saved authentication.
