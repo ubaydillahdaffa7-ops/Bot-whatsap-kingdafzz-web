@@ -9,7 +9,7 @@ export async function getChromiumLaunchOptions() {
       if (!executablePath) throw new Error('Chromium gagal diekstrak ke direktori sementara Render.');
       return {
         executablePath,
-        args: [...(chromium.args || []), '--no-sandbox', '--disable-setuid-sandbox'],
+        args: [...(chromium.args || []), '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--no-zygote', '--renderer-process-limit=1'],
         headless: true
       };
     })().catch(error => {

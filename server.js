@@ -8,6 +8,7 @@ import { createBaileysAdapter } from './whatsapp-engines/baileys-adapter.js';
 import { createWhatsAppWebJsAdapter } from './whatsapp-engines/whatsapp-webjs-adapter.js';
 import { createWppConnectAdapter } from './whatsapp-engines/wppconnect-adapter.js';
 import { createOpenWaAdapter } from './whatsapp-engines/open-wa-adapter.js';
+import { createBrowserEngineGuard } from './whatsapp-engines/browser-engine-guard.js';
 import { loadSession, saveSession, storageReady } from './store.js';
 
 const app = express();
@@ -16,6 +17,7 @@ const DATA_DIR = path.resolve(process.env.APP_DATA_DIR || '.data');
 const INTERNAL_SECRET = String(process.env.WHATSAPP_WORKER_SECRET || '');
 const BROWSER_ENGINES_ENABLED = process.env.WHATSAPP_BROWSER_ENGINES_ENABLED === 'true';
 const runtimes = new Map();
+const browserEngineGuard = createBrowserEngineGuard();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 app.use((req, res, next) => {
@@ -114,9 +116,9 @@ async function getRuntime(tenantId) {
   ];
   if (BROWSER_ENGINES_ENABLED) {
     adapters.push(
-      ['whatsapp-web.js', createWhatsAppWebJsAdapter({ ...common, onStateChange: state => { runtime.adapterStates['whatsapp-web.js'] = state; } })],
-      ['wppconnect', createWppConnectAdapter({ ...common, onStateChange: state => { runtime.adapterStates.wppconnect = state; } })],
-      ['open-wa', createOpenWaAdapter({ ...common, onStateChange: state => { runtime.adapterStates['open-wa'] = state; } })]
+      ['whatsapp-web.js', browserEngineGuard.wrap('whatsapp-web.js', createWhatsAppWebJsAdapter({ ...common, onStateChange: state => { runtime.adapterStates['whatsapp-web.js'] = state; } }))],
+      ['wppconnect', browserEngineGuard.wrap('wppconnect', createWppConnectAdapter({ ...common, onStateChange: state => { runtime.adapterStates.wppconnect = state; } }))],
+      ['open-wa', browserEngineGuard.wrap('open-wa', createOpenWaAdapter({ ...common, onStateChange: state => { runtime.adapterStates['open-wa'] = state; } }))]
     );
   }
   for (const [id, adapter] of adapters) runtime.manager.register(id, adapter);
@@ -132,7 +134,8 @@ app.get('/healthz', (_req, res) => res.json({
   storageConfigured: storageReady(),
   browserEnginesEnabled: BROWSER_ENGINES_ENABLED,
   engines: ['baileys', 'whatsapp-web.js', 'wppconnect', 'open-wa'],
-  activeTenants: runtimes.size
+  activeTenants: runtimes.size,
+  browserFallback: browserEngineGuard.getStatus()
 }));
 app.get('/internal/status', requireInternal, async (req, res) => {
   const tenantId = String(req.query.tenantId || '');
