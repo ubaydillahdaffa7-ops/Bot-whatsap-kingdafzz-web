@@ -259,3 +259,26 @@ test('an in-flight engine startup can be cancelled before restarting with text p
   assert.equal(stopped, true);
   assert.equal(manager.getStatus().activeEngine, null);
 });
+
+
+test('cancellation during session loading prevents a stale adapter startup', async () => {
+  let releaseSession; let sessionLoading = false; let adapterStarts = 0; let adapterStops = 0;
+  const manager = createWhatsAppEngineManager({
+    tenantId: 'tenant-cancel-session-load',
+    loadSession: async () => { sessionLoading = true; await new Promise(resolve => { releaseSession = resolve; }); return null; },
+    saveSession: async () => {}
+  });
+  manager.register('baileys', {
+    start: async () => { adapterStarts += 1; return { pending: true }; },
+    stop: async () => { adapterStops += 1; }
+  });
+  const inFlight = manager.connect();
+  while (!sessionLoading) await new Promise(resolve => setTimeout(resolve, 1));
+  const cancellation = manager.cancelPendingConnect('switch-to-text-pairing');
+  await new Promise(resolve => setTimeout(resolve, 1));
+  releaseSession();
+  await cancellation;
+  await assert.rejects(inFlight);
+  assert.equal(adapterStarts, 0);
+  assert.equal(adapterStops, 1);
+});
