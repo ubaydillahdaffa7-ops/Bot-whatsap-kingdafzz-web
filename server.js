@@ -1,0 +1,170 @@
+import crypto from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import express from 'express';
+import { createWhatsAppEngineManager } from './whatsapp-engine-manager.js';
+import { createBaileysAdapter } from './whatsapp-engines/baileys-adapter.js';
+import { createWhatsAppWebJsAdapter } from './whatsapp-engines/whatsapp-webjs-adapter.js';
+import { createWppConnectAdapter } from './whatsapp-engines/wppconnect-adapter.js';
+import { createOpenWaAdapter } from './whatsapp-engines/open-wa-adapter.js';
+import { loadSession, saveSession, storageReady } from './store.js';
+
+const app = express();
+const PORT = Number(process.env.PORT || 3000);
+const DATA_DIR = path.resolve(process.env.APP_DATA_DIR || '.data');
+const INTERNAL_SECRET = String(process.env.WHATSAPP_WORKER_SECRET || '');
+const BROWSER_ENGINES_ENABLED = process.env.WHATSAPP_BROWSER_ENGINES_ENABLED === 'true';
+const runtimes = new Map();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '1mb' }));
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Frame-Options', 'DENY');
+  next();
+});
+
+function timingSafeEqualText(a, b) {
+  const left = Buffer.from(String(a || ''));
+  const right = Buffer.from(String(b || ''));
+  return left.length > 0 && left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+function requireInternal(req, res, next) {
+  if (!INTERNAL_SECRET || !timingSafeEqualText(req.get('authorization')?.replace(/^Bearer\s+/i, ''), INTERNAL_SECRET)) {
+    return res.status(401).json({ ok: false, error: 'Akses internal tidak valid.' });
+  }
+  next();
+}
+function validTenant(value) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || ''));
+}
+function publicStatus(runtime) {
+  const state = runtime.manager.getStatus();
+  const adapter = state.activeEngine ? runtime.adapterStates[state.activeEngine] : null;
+  return { ...state, connection: adapter ? {
+    status: adapter.status || state.status,
+    connected: Boolean(adapter.connected),
+    qr: adapter.qr || '',
+    pairingCode: adapter.pairingCode || '',
+    phoneNumber: adapter.phoneNumber || '',
+    lastError: adapter.lastError || ''
+  } : null };
+}
+async function relayInbound(engine, event) {
+  const target = String(process.env.WHATSAPP_MAIN_WEBHOOK_URL || '');
+  const secret = String(process.env.WHATSAPP_MAIN_WEBHOOK_SECRET || '');
+  if (!target || !secret) {
+    console.warn('[inbound] Webhook utama belum dikonfigurasi; pesan masuk belum diteruskan.');
+    return;
+  }
+  const body = JSON.stringify({ platform: 'whatsapp', engine, event, receivedAt: new Date().toISOString() });
+  if (Buffer.byteLength(body) > 500000) return;
+  const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
+  const response = await fetch(target, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-DAFZZ-Signature': signature },
+    body,
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) throw new Error('Webhook bot utama menolak pesan (HTTP ' + response.status + ').');
+}
+async function getRuntime(tenantId) {
+  if (runtimes.has(tenantId)) return runtimes.get(tenantId);
+  await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
+  const runtime = { adapterStates: {} };
+  const common = {
+    dataDir: DATA_DIR,
+    onMessages: (event) => relayInbound(runtime.manager?.getStatus().activeEngine || 'unknown', event)
+      .catch(error => console.warn('[inbound-relay]', error.message))
+  };
+  runtime.manager = createWhatsAppEngineManager({
+    tenantId,
+    loadSession: (id, key) => loadSession(id, key),
+    saveSession: (id, key, payload) => saveSession(id, key, payload),
+    deleteSession: (id, key) => saveSession(id, key, null),
+    onStateChange: state => { runtime.state = state; }
+  });
+  const adapters = [
+    ['baileys', createBaileysAdapter({ ...common, onStateChange: state => { runtime.adapterStates.baileys = state; } })]
+  ];
+  if (BROWSER_ENGINES_ENABLED) {
+    adapters.push(
+      ['whatsapp-web.js', createWhatsAppWebJsAdapter({ ...common, onStateChange: state => { runtime.adapterStates['whatsapp-web.js'] = state; } })],
+      ['wppconnect', createWppConnectAdapter({ ...common, onStateChange: state => { runtime.adapterStates.wppconnect = state; } })],
+      ['open-wa', createOpenWaAdapter({ ...common, onStateChange: state => { runtime.adapterStates['open-wa'] = state; } })]
+    );
+  }
+  for (const [id, adapter] of adapters) runtime.manager.register(id, adapter);
+  runtimes.set(tenantId, runtime);
+  return runtime;
+}
+
+app.get('/healthz', (_req, res) => res.json({
+  ok: true,
+  service: 'Bot-whatsap-kingdafzz-web',
+  node: process.version,
+  uptimeSeconds: Math.floor(process.uptime()),
+  storageConfigured: storageReady(),
+  browserEnginesEnabled: BROWSER_ENGINES_ENABLED,
+  engines: ['baileys', 'whatsapp-web.js', 'wppconnect', 'open-wa'],
+  activeTenants: runtimes.size
+}));
+app.get('/internal/status', requireInternal, async (req, res) => {
+  const tenantId = String(req.query.tenantId || '');
+  if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
+  const runtime = runtimes.get(tenantId);
+  if (!runtime) return res.json({ ok: true, status: 'idle', activeEngine: null, connection: null });
+  res.json({ ok: true, ...publicStatus(runtime) });
+});
+app.post('/internal/connect', requireInternal, async (req, res) => {
+  const tenantId = String(req.body?.tenantId || '');
+  const method = String(req.body?.method || 'qr');
+  const phoneNumber = String(req.body?.phoneNumber || '').replace(/\D/g, '');
+  if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
+  if (!['qr', 'text'].includes(method)) return res.status(400).json({ ok: false, error: 'Metode harus qr atau text.' });
+  if (method === 'text' && (phoneNumber.length < 8 || phoneNumber.length > 15)) {
+    return res.status(400).json({ ok: false, error: 'Nomor telepon harus 8–15 digit dengan kode negara.' });
+  }
+  if (!storageReady()) return res.status(503).json({ ok: false, error: 'Supabase dan kunci enkripsi worker belum dikonfigurasi.' });
+  try {
+    const runtime = await getRuntime(tenantId);
+    const result = await runtime.manager.connect({ phoneNumber: method === 'text' ? phoneNumber : '' });
+    res.json({ ok: true, result, ...publicStatus(runtime) });
+  } catch (error) {
+    res.status(503).json({ ok: false, error: String(error?.message || 'Koneksi WhatsApp gagal.').slice(0, 240), attempts: error.attempts || [] });
+  }
+});
+app.post('/internal/disconnect', requireInternal, async (req, res) => {
+  const tenantId = String(req.body?.tenantId || '');
+  if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
+  const runtime = runtimes.get(tenantId);
+  if (!runtime) return res.json({ ok: true, status: 'idle' });
+  await runtime.manager.disconnect('manual');
+  res.json({ ok: true, ...publicStatus(runtime) });
+});
+app.post('/internal/send', requireInternal, async (req, res) => {
+  const tenantId = String(req.body?.tenantId || '');
+  const chatId = String(req.body?.chatId || '').trim();
+  const message = String(req.body?.message || '').trim();
+  if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
+  if (!chatId || chatId.length > 120 || !message || message.length > 3900) return res.status(400).json({ ok: false, error: 'Tujuan atau pesan tidak valid.' });
+  const runtime = runtimes.get(tenantId);
+  if (!runtime) return res.status(409).json({ ok: false, error: 'WhatsApp belum dijalankan.' });
+  try {
+    const result = await runtime.manager.sendText(chatId, message);
+    res.json({ ok: true, sent: true, result: result ? 'accepted' : 'queued' });
+  } catch (error) {
+    res.status(409).json({ ok: false, error: String(error?.message || 'Pesan tidak terkirim.').slice(0, 180) });
+  }
+});
+
+app.use((error, _req, res, _next) => {
+  console.error('[http]', error?.message || error);
+  res.status(400).json({ ok: false, error: 'Permintaan tidak dapat diproses.' });
+});
+
+if (!INTERNAL_SECRET) console.warn('[config] WHATSAPP_WORKER_SECRET belum diatur; endpoint internal akan menolak semua permintaan.');
+if (!storageReady()) console.warn('[config] Supabase session storage belum lengkap; koneksi tidak akan diaktifkan.');
+if (BROWSER_ENGINES_ENABLED) console.warn('[config] Browser engines diaktifkan; pastikan paket browser dan Chromium sudah tersedia serta hosting cukup kuat.');
+app.listen(PORT, '0.0.0.0', () => console.log('[worker] Bot-whatsap-kingdafzz-web listening on port ' + PORT));
