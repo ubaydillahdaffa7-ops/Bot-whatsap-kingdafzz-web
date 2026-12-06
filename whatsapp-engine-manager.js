@@ -68,7 +68,7 @@ export function createWhatsAppEngineManager({
         publish({ status: 'connected', activeEngine: id, lastError: '' });
         notifyFailoverOwner().catch(error => publish({ lastError: error?.message || 'Notifikasi Owner gagal dikirim.' }));
       } else if (event?.type === 'disconnected') {
-        publish({ status: 'reconnecting', activeEngine: id, lastError: String(event.reason || 'Koneksi mesin terputus.') });
+        publish({ status: 'switching-engine', activeEngine: id, lastError: String(event.reason || 'Koneksi mesin terputus; berpindah ke mesin berikutnya.') });
         requestFailover(event.reason || 'connection-lost', options).catch(error => {
           publish({ status: 'error', activeEngine: null, lastError: error?.message || 'Failover gagal.' });
         });
