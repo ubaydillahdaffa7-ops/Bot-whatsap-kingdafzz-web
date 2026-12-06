@@ -189,3 +189,36 @@ test('duplicate connect while Baileys is waiting for QR reuses the active pendin
   assert.equal(starts, 1);
   assert.equal(manager.getStatus().status, 'waiting-for-link');
 });
+
+test('a pending QR socket can be stopped and restarted with a phone number for text pairing without clearing auth', async () => {
+  const calls = [];
+  const manager = createWhatsAppEngineManager({
+    tenantId: 'tenant-qr-to-text',
+    loadSession: async () => ({ existingAuth: true }),
+    saveSession: async () => { calls.push('save-session'); },
+    deleteSession: async () => { calls.push('delete-session'); }
+  });
+  manager.register('baileys', {
+    start: async options => {
+      calls.push(options.phoneNumber ? 'start:text:' + options.phoneNumber : 'start:qr');
+      return options.phoneNumber
+        ? { pending: true, connected: false, pairingCode: 'ABCD1234' }
+        : { pending: true, connected: false, qr: 'qr-data' };
+    },
+    stop: async ({ reason }) => calls.push('stop:' + reason)
+  });
+
+  const qr = await manager.connect();
+  assert.equal(qr.pending, true);
+  assert.equal(manager.getStatus().status, 'waiting-for-link');
+  await manager.disconnect('switch-to-text-pairing');
+  const textPair = await manager.connect({ phoneNumber: '628123456789' });
+
+  assert.equal(textPair.pending, true);
+  assert.deepEqual(calls, [
+    'start:qr',
+    'stop:switch-to-text-pairing',
+    'start:text:628123456789'
+  ]);
+  assert.equal(calls.includes('delete-session'), false);
+});
