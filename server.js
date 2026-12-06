@@ -189,6 +189,7 @@ app.post('/internal/logout', requireInternal, async (req, res) => {
     return res.json({ ok: true, status: 'logged-out' });
   }
   await runtime.manager.clearSession();
+  runtime.connectionJob = { status: 'logged-out', startedAt: null, updatedAt: new Date().toISOString(), error: '' };
   res.json({ ok: true, ...publicStatus(runtime) });
 });
 app.post('/internal/disconnect', requireInternal, async (req, res) => {
@@ -197,6 +198,7 @@ app.post('/internal/disconnect', requireInternal, async (req, res) => {
   const runtime = runtimes.get(tenantId);
   if (!runtime) return res.json({ ok: true, status: 'idle' });
   await runtime.manager.disconnect('manual');
+  runtime.connectionJob = { status: 'idle', startedAt: null, updatedAt: new Date().toISOString(), error: '' };
   res.json({ ok: true, ...publicStatus(runtime) });
 });
 app.post('/internal/send', requireInternal, async (req, res) => {
