@@ -24,14 +24,18 @@ test('QR mode returns a pending state and exposes the QR after library update', 
     loadDependencies: async () => ({
       useMultiFileAuthState: async () => ({ state: { creds: { registered: false } }, saveCreds: async () => {} }),
       QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
-      makeWASocket: () => (socket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} })
+      makeWASocket: () => {
+        socket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
+        setImmediate(() => socket.ev.emit('connection.update', { qr: 'qr-payload' }));
+        return socket;
+      }
     })
   });
   try {
     const result = await adapter.start({ tenantId: 'tenant-qr', saveSession: async () => {} });
     assert.equal(result.pending, true);
     assert.equal(result.connected, false);
-    socket.ev.emit('connection.update', { qr: 'qr-payload' });
+    assert.match(result.qr, /^data:image\/png;base64,/);
     await waitFor(() => adapter.getStatus().qr.startsWith('data:image/png;base64,'));
     assert.equal(adapter.getStatus().status, 'waiting-for-link');
     await adapter.stop();
@@ -70,10 +74,14 @@ test('connected and disconnected socket events update state and lifecycle callba
     dataDir,
     loadDependencies: async () => ({
       useMultiFileAuthState: async () => ({ state: { creds: {} }, saveCreds: async () => {} }),
-      makeWASocket: () => (socket = {
-        ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {},
-        sendMessage: async (chatId, message) => ({ chatId, message })
-      })
+      makeWASocket: () => {
+        socket = {
+          ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {},
+          sendMessage: async (chatId, message) => ({ chatId, message })
+        };
+        setImmediate(() => socket.ev.emit('connection.update', { qr: 'life-qr' }));
+        return socket;
+      }
     })
   });
   try {
@@ -101,7 +109,11 @@ test('session snapshots include and restore JSON auth files', async () => {
         state: { creds: { registered: false } },
         saveCreds: async () => writeFile(path.join(directory, 'creds.json'), '{"registered":false}', 'utf8')
       }),
-      makeWASocket: () => (socket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} })
+      makeWASocket: () => {
+        socket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
+        setImmediate(() => socket.ev.emit('connection.update', { qr: 'session-qr' }));
+        return socket;
+      }
     })
   });
   try {
@@ -123,7 +135,11 @@ test('session snapshots include and restore JSON auth files', async () => {
           assert.equal(restored, '{"registered":false}');
           return { state: { creds: { registered: false } }, saveCreds: async () => {} };
         },
-        makeWASocket: () => ({ ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} })
+        makeWASocket: () => {
+          const restoredSocket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
+          setImmediate(() => restoredSocket.ev.emit('connection.update', { qr: 'restore-qr' }));
+          return restoredSocket;
+        }
       })
     });
     await second.start({
@@ -148,7 +164,11 @@ test('managed logout removes only its isolated auth directory, not legacy auth',
     dataDir,
     loadDependencies: async () => ({
       useMultiFileAuthState: async () => ({ state: { creds: {} }, saveCreds: async () => {} }),
-      makeWASocket: () => ({ ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} })
+      makeWASocket: () => {
+        const logoutSocket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
+        setImmediate(() => logoutSocket.ev.emit('connection.update', { qr: 'logout-qr' }));
+        return logoutSocket;
+      }
     })
   });
   try {
