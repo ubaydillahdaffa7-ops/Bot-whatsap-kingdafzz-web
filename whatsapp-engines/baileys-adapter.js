@@ -83,6 +83,7 @@ export function createBaileysAdapter({
 
   async function start({ tenantId, session, saveSession: persistSession, phoneNumber = '', onEngineEvent = () => {} } = {}) {
     let initialTimer = null;
+    let cancelThisStart = null;
     if (!tenantId || typeof persistSession !== 'function') throw new Error('tenantId dan penyimpan sesi wajib tersedia untuk Baileys.');
     if (connected && socket) return { connected: true, reused: true, engine: 'baileys' };
     if (startPromise) return startPromise;
@@ -139,7 +140,7 @@ export function createBaileysAdapter({
       socket = nextSocket;
       let resolveInitial, rejectInitial;
       let initialSettled = false;
-      const cancelThisStart = error => rejectInitial(error);
+      cancelThisStart = error => rejectInitial(error);
       cancelStart = cancelThisStart;
       const initialReady = new Promise((resolve, reject) => {
         resolveInitial = value => { if (!initialSettled) { initialSettled = true; resolve(value); } };
