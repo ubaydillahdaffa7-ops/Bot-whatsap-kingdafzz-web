@@ -243,3 +243,19 @@ test('Baileys text pairing receives a longer startup timeout than normal QR star
   assert.equal(result.pairingCode, 'ABCD1234');
 });
 
+
+
+test('an in-flight engine startup can be cancelled before restarting with text pairing', async () => {
+  let releaseStart; let started = false; let stopped = false;
+  const manager = createWhatsAppEngineManager({ tenantId: 'tenant-cancel-startup', loadSession: async () => null, saveSession: async () => {} });
+  manager.register('baileys', {
+    start: async () => { started = true; await new Promise(resolve => { releaseStart = resolve; }); return { pending: true, connected: false }; },
+    stop: async () => { stopped = true; releaseStart?.(); }
+  });
+  const inFlight = manager.connect();
+  while (!started) await new Promise(resolve => setTimeout(resolve, 1));
+  assert.equal(await manager.cancelPendingConnect('switch-to-text-pairing'), true);
+  await assert.rejects(inFlight);
+  assert.equal(stopped, true);
+  assert.equal(manager.getStatus().activeEngine, null);
+});
