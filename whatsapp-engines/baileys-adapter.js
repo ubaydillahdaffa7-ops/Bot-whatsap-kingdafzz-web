@@ -36,6 +36,7 @@ export function createBaileysAdapter({
   let lastError = '';
   let activeTenantId = '';
   let linkedPhoneNumber = '';
+  let cancelStart = null;
 
   function authDirectory(tenantId) {
     const tenantHash = crypto.createHash('sha256').update(String(tenantId)).digest('hex').slice(0, 24);
@@ -67,6 +68,9 @@ export function createBaileysAdapter({
   async function stop({ reason = 'manual' } = {}) {
     ++generation;
     const current = socket;
+    const cancel = cancelStart;
+    cancelStart = null;
+    if (cancel) cancel(new Error('Startup Baileys dibatalkan.'));
     socket = null;
     connected = false;
     qr = '';
@@ -135,11 +139,8 @@ export function createBaileysAdapter({
       socket = nextSocket;
       let resolveInitial, rejectInitial;
       let initialSettled = false;
-      let pairingTransportReadySeen = false;
-      let pairingTransportReadyResolve;
-      const pairingTransportReady = new Promise(resolve => {
-        pairingTransportReadyResolve = () => { pairingTransportReadySeen = true; resolve(); };
-      });
+      const cancelThisStart = error => rejectInitial(error);
+      cancelStart = cancelThisStart;
       const initialReady = new Promise((resolve, reject) => {
         resolveInitial = value => { if (!initialSettled) { initialSettled = true; resolve(value); } };
         rejectInitial = error => { if (!initialSettled) { initialSettled = true; reject(error); } };
@@ -178,9 +179,6 @@ export function createBaileysAdapter({
       });
       nextSocket.ev.on('connection.update', update => {
         if (myGeneration !== generation || socket !== nextSocket) return;
-        // Baileys may emit its registration QR before the public ws.readyState
-        // reflects OPEN. For phone pairing this is a usable transport-ready signal.
-        if (phoneNumber && update.qr && !pairingTransportReadySeen) pairingTransportReadyResolve();
         const closeError = update.lastDisconnect?.error;
         const closeCode = closeError?.output?.statusCode || closeError?.data?.statusCode || null;
         if (update.connection || update.qr || closeError) {
@@ -243,16 +241,16 @@ export function createBaileysAdapter({
 
       if (phoneNumber && !auth.state.creds?.registered) {
         const startedAt = Date.now();
-        while (nextSocket.ws?.readyState !== 1 && !pairingTransportReadySeen && Date.now() - startedAt < pairingSocketWaitMs) {
+        while (!nextSocket.ws?.isOpen && Date.now() - startedAt < pairingSocketWaitMs) {
           if (myGeneration !== generation || socket !== nextSocket) throw new Error('Startup pairing Baileys dibatalkan.');
-          if (nextSocket.ws?.readyState === 3) throw new Error('WebSocket Baileys tertutup sebelum kode pairing dibuat.');
+          if (nextSocket.ws?.isClosed || nextSocket.ws?.isClosing) throw new Error('WebSocket Baileys tertutup sebelum kode pairing dibuat.');
           await Promise.race([
             new Promise(resolve => setTimeout(resolve, 100)),
-            pairingTransportReady
+            initialReady.then(() => undefined, error => { throw error; })
           ]);
         }
-        if (nextSocket.ws?.readyState !== 1 && !pairingTransportReadySeen) {
-          throw new Error('WebSocket Baileys belum siap untuk kode pairing.');
+        if (!nextSocket.ws?.isOpen) {
+          throw new Error('WebSocket Baileys belum terbuka untuk kode pairing.');
         }
         const code = await nextSocket.requestPairingCode(linkedPhoneNumber);
         if (myGeneration !== generation || socket !== nextSocket) throw new Error('Permintaan kode pairing dibatalkan.');
@@ -265,6 +263,7 @@ export function createBaileysAdapter({
         return await initialReady;
       } finally {
         clearTimeout(initialTimer);
+        if (cancelStart === cancelThisStart) cancelStart = null;
       }
     })().catch(error => {
       clearTimeout(initialTimer);
