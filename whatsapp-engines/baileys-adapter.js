@@ -19,7 +19,10 @@ export function createBaileysAdapter({
   onConnectionUpdate = () => {},
   onMessages = () => {},
   onGroupParticipantsUpdate = () => {},
-  onStateChange = () => {}
+  onStateChange = () => {},
+  qrStartupTimeoutMs = 15000,
+  pairingStartupTimeoutMs = 70000,
+  pairingSocketWaitMs = 45000
 } = {}) {
   if (!dataDir) throw new Error('dataDir wajib disediakan untuk adapter Baileys.');
 
@@ -135,9 +138,17 @@ export function createBaileysAdapter({
         resolveInitial = value => { if (!initialSettled) { initialSettled = true; resolve(value); } };
         rejectInitial = error => { if (!initialSettled) { initialSettled = true; reject(error); } };
       });
+      // Pairing-code startup must be allowed to wait for the WhatsApp WebSocket.
+      // QR keeps its existing 15-second startup window.
+      const startupTimeoutMs = phoneNumber ? pairingStartupTimeoutMs : qrStartupTimeoutMs;
       const initialTimer = setTimeout(() => {
-        rejectInitial(new Error('Baileys tidak menerima QR atau status terhubung dalam 15 detik; pindah ke mesin berikutnya.'));
-      }, 15000);
+        rejectInitial(new Error(phoneNumber
+          ? `Baileys tidak berhasil menyiapkan kode pairing dalam ${Math.round(startupTimeoutMs / 1000)} detik.`
+          : `Baileys tidak menerima QR atau status terhubung dalam ${Math.round(startupTimeoutMs / 1000)} detik; pindah ke mesin berikutnya.`));
+      }, startupTimeoutMs);
+      // A stop/socket error can exit the pairing wait before initialReady is awaited.
+      // Attach a handler immediately so a later timer rejection cannot crash Node.
+      initialReady.catch(() => {});
       status = 'starting'; publish();
 
       nextSocket.ev.on('creds.update', async (...args) => {
@@ -223,7 +234,7 @@ export function createBaileysAdapter({
 
       if (phoneNumber && !auth.state.creds?.registered) {
         const startedAt = Date.now();
-        while (nextSocket.ws?.readyState !== 1 && Date.now() - startedAt < 45000) {
+        while (nextSocket.ws?.readyState !== 1 && Date.now() - startedAt < pairingSocketWaitMs) {
           if (myGeneration !== generation || socket !== nextSocket) throw new Error('Startup pairing Baileys dibatalkan.');
           if (nextSocket.ws?.readyState === 3) throw new Error('WebSocket Baileys tertutup sebelum kode pairing dibuat.');
           await new Promise(resolve => setTimeout(resolve, 100));
@@ -242,6 +253,7 @@ export function createBaileysAdapter({
         clearTimeout(initialTimer);
       }
     })().catch(error => {
+      clearTimeout(initialTimer);
       if (myGeneration === generation) {
         connected = false; status = 'error'; lastError = error?.message || 'Baileys gagal dimulai.'; publish();
       }
