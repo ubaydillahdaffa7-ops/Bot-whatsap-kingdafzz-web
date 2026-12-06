@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check store.js && node --check whatsapp-engine-manager.js && node --check whatsapp-engines/baileys-adapter.js && node --check whatsapp-engines/whatsapp-webjs-adapter.js && node --check whatsapp-engines/wppconnect-adapter.js && node --check whatsapp-engines/open-wa-adapter.js"
+    "check": "node --check server.js && node --check store.js && node --check whatsapp-engine-manager.js && node --check whatsapp-engines/baileys-adapter.js && node --check whatsapp-engines/whatsapp-webjs-adapter.js && node --check whatsapp-engines/wppconnect-adapter.js && node --check whatsapp-engines/open-wa-adapter.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.24",
