@@ -30,7 +30,7 @@ test('uses the live WhatsApp Web revision before the Baileys repository fallback
       QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
       makeWASocket: options => {
         socketOptions = options;
-        socket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
+        socket = { ev: new EventEmitter(), ws: { isOpen: true }, end: () => {} };
         setImmediate(() => socket.ev.emit('connection.update', { qr: 'live-version-qr' }));
         return socket;
       }
@@ -54,7 +54,7 @@ test('QR mode returns a pending state and exposes the QR after library update', 
       useMultiFileAuthState: async () => ({ state: { creds: { registered: false } }, saveCreds: async () => {} }),
       QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
       makeWASocket: () => {
-        socket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
+        socket = { ev: new EventEmitter(), ws: { isOpen: true }, end: () => {} };
         setImmediate(() => socket.ev.emit('connection.update', { qr: 'qr-payload' }));
         return socket;
       }
@@ -79,7 +79,7 @@ test('text pairing is requested only after the websocket is open', async () => {
     loadDependencies: async () => ({
       useMultiFileAuthState: async () => ({ state: { creds: { registered: false } }, saveCreds: async () => {} }),
       makeWASocket: () => ({
-        ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {},
+        ev: new EventEmitter(), ws: { isOpen: true }, end: () => {},
         requestPairingCode: async phone => { requestedPhone = phone; return 'ABCD-1234'; }
       })
     })
@@ -95,35 +95,24 @@ test('text pairing is requested only after the websocket is open', async () => {
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
 
-test('text pairing proceeds when Baileys emits QR before public ws.readyState becomes open', async () => {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dafzz-wa-code-qr-ready-'));
+test('a registration QR never bypasses the actual WebSocket-open check for text pairing', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dafzz-wa-code-qr-not-ready-'));
   let requestedPhone = '';
   const adapter = createBaileysAdapter({
-    dataDir,
-    pairingSocketWaitMs: 500,
+    dataDir, pairingSocketWaitMs: 80, pairingStartupTimeoutMs: 150,
     loadDependencies: async () => ({
       useMultiFileAuthState: async () => ({ state: { creds: { registered: false } }, saveCreds: async () => {} }),
       makeWASocket: () => {
-        const socket = {
-          ev: new EventEmitter(),
-          ws: { readyState: 0 },
-          end: () => {},
-          requestPairingCode: async phone => { requestedPhone = phone; return 'QRREADY1234'; }
-        };
-        setTimeout(() => socket.ev.emit('connection.update', { qr: 'registration-qr' }), 20);
+        const socket = { ev: new EventEmitter(), ws: { isOpen: false, isClosed: false, isClosing: false }, end: () => {},
+          requestPairingCode: async phone => { requestedPhone = phone; return 'SHOULDNOT'; } };
+        setTimeout(() => socket.ev.emit('connection.update', { qr: 'registration-qr' }), 10);
         return socket;
       }
     })
   });
   try {
-    const result = await adapter.start({
-      tenantId: 'tenant-code-qr-ready',
-      phoneNumber: '6281234567890',
-      saveSession: async () => {}
-    });
-    assert.equal(requestedPhone, '6281234567890');
-    assert.equal(result.pairingCode, 'QRREADY1234');
-    assert.equal(result.pending, true);
+    await assert.rejects(adapter.start({ tenantId: 'tenant-code-qr-not-ready', phoneNumber: '6281234567890', saveSession: async () => {} }), /WebSocket Baileys belum terbuka/);
+    assert.equal(requestedPhone, '');
     await adapter.stop();
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
@@ -136,7 +125,7 @@ test('text pairing timeout reports the WebSocket error without masking it with a
     pairingSocketWaitMs: 15,
     loadDependencies: async () => ({
       useMultiFileAuthState: async () => ({ state: { creds: { registered: false } }, saveCreds: async () => {} }),
-      makeWASocket: () => ({ ev: new EventEmitter(), ws: { readyState: 0 }, end: () => {} })
+      makeWASocket: () => ({ ev: new EventEmitter(), ws: { isOpen: false }, end: () => {} })
     })
   });
   try {
@@ -159,7 +148,7 @@ test('connected and disconnected socket events update state and lifecycle callba
       QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
       makeWASocket: () => {
         socket = {
-          ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {},
+          ev: new EventEmitter(), ws: { isOpen: true }, end: () => {},
           sendMessage: async (chatId, message) => ({ chatId, message })
         };
         setImmediate(() => socket.ev.emit('connection.update', { qr: 'life-qr' }));
@@ -194,7 +183,7 @@ test('session snapshots include and restore JSON auth files', async () => {
       }),
       QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
       makeWASocket: () => {
-        socket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
+        socket = { ev: new EventEmitter(), ws: { isOpen: true }, end: () => {} };
         setImmediate(() => socket.ev.emit('connection.update', { qr: 'session-qr' }));
         return socket;
       }
@@ -221,7 +210,7 @@ test('session snapshots include and restore JSON auth files', async () => {
         },
         QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
         makeWASocket: () => {
-          const restoredSocket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
+          const restoredSocket = { ev: new EventEmitter(), ws: { isOpen: true }, end: () => {} };
           setImmediate(() => restoredSocket.ev.emit('connection.update', { qr: 'restore-qr' }));
           return restoredSocket;
         }
@@ -251,7 +240,7 @@ test('managed logout removes only its isolated auth directory, not legacy auth',
       useMultiFileAuthState: async () => ({ state: { creds: {} }, saveCreds: async () => {} }),
       QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
       makeWASocket: () => {
-        const logoutSocket = { ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {} };
+        const logoutSocket = { ev: new EventEmitter(), ws: { isOpen: true }, end: () => {} };
         setImmediate(() => logoutSocket.ev.emit('connection.update', { qr: 'logout-qr' }));
         return logoutSocket;
       }
@@ -279,11 +268,11 @@ test('text pairing has a longer startup window than QR while waiting for the Web
       makeWASocket: () => {
         socket = {
           ev: new EventEmitter(),
-          ws: { readyState: 0 },
+          ws: { isOpen: false },
           end: () => {},
           requestPairingCode: async phone => 'PAIR-' + phone.slice(-4)
         };
-        setTimeout(() => { socket.ws.readyState = 1; }, 65);
+        setTimeout(() => { socket.ws.isOpen = true; }, 65);
         return socket;
       }
     })
@@ -300,3 +289,23 @@ test('text pairing has a longer startup window than QR while waiting for the Web
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
 
+
+
+test('stop cancels a text-pairing startup waiting for the actual WebSocket open state', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dafzz-wa-code-cancel-'));
+  let socket;
+  const adapter = createBaileysAdapter({
+    dataDir, pairingSocketWaitMs: 30000, pairingStartupTimeoutMs: 30000,
+    loadDependencies: async () => ({
+      useMultiFileAuthState: async () => ({ state: { creds: { registered: false } }, saveCreds: async () => {} }),
+      makeWASocket: () => { socket = { ev: new EventEmitter(), ws: { isOpen: false, isClosed: false, isClosing: false }, end: () => {} }; return socket; }
+    })
+  });
+  try {
+    const pending = adapter.start({ tenantId: 'tenant-code-cancel', phoneNumber: '6281234567890', saveSession: async () => {} });
+    await waitFor(() => Boolean(socket));
+    await adapter.stop({ reason: 'switch-to-text-pairing' });
+    await assert.rejects(pending, /dibatalkan/);
+    assert.equal(adapter.getStatus().status, 'stopped');
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
