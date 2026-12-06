@@ -202,6 +202,19 @@ export function createWhatsAppEngineManager({
     return requestFailover(reason, options);
   }
 
+  async function cancelPendingConnect(reason = 'replaced') {
+    const pending = connectRequest;
+    if (!pending) return false;
+    ++generation;
+    const target = active?.adapter || adapters.get(state.activeEngine) || adapters.get('baileys');
+    if (target) {
+      try { await target.stop({ reason }); } catch {}
+    }
+    await pending.catch(() => {});
+    if (active?.adapter === target) active = null;
+    return true;
+  }
+
   async function disconnect(reason = 'manual') {
     return serialize(async () => {
       ++generation;
@@ -235,7 +248,7 @@ export function createWhatsAppEngineManager({
   }
 
   return {
-    register, connect, failover, disconnect, clearSession, sendText,
+    register, connect, failover, cancelPendingConnect, disconnect, clearSession, sendText,
     getStatus: () => ({ ...state, attempts: [...state.attempts] })
   };
 }
