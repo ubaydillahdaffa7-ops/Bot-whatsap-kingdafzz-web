@@ -267,6 +267,7 @@ export function createBaileysAdapter({
       }
     })().catch(error => {
       clearTimeout(initialTimer);
+      if (cancelStart === cancelThisStart) cancelStart = null;
       if (myGeneration === generation) {
         connected = false; status = 'error'; lastError = error?.message || 'Baileys gagal dimulai.'; publish();
       }
