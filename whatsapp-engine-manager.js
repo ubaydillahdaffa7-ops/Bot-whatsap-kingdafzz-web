@@ -15,6 +15,7 @@ export function createWhatsAppEngineManager({
   let operation = Promise.resolve();
   let generation = 0;
   let failoverPromise = null;
+  let connectRequest = null;
   let state = { status: 'idle', activeEngine: null, lastError: '', attempts: [] };
 
   const publish = patch => {
@@ -103,8 +104,12 @@ export function createWhatsAppEngineManager({
     return { engine: id, ...result };
   }
 
-  async function connect(options = {}, { fromEngine = null } = {}) {
-    return serialize(async () => {
+  function connect(options = {}, { fromEngine = null } = {}) {
+    if (connectRequest) return connectRequest;
+    if (active && ['waiting-for-link', 'connected'].includes(state.status)) {
+      return Promise.resolve({ engine: active.id, connected: state.status === 'connected', pending: state.status !== 'connected', status: state.status, reused: true });
+    }
+    const request = serialize(async () => {
       const attemptGeneration = ++generation;
       const startIndex = fromEngine ? Math.max(0, ENGINE_ORDER.indexOf(fromEngine) + 1) : 0;
       const attempts = [];
@@ -130,6 +135,11 @@ export function createWhatsAppEngineManager({
       publish({ status: 'error', activeEngine: null, lastError: message, attempts: [...attempts] });
       throw Object.assign(new Error(message), { attempts });
     });
+    const tracked = request.finally(() => {
+      if (connectRequest === tracked) connectRequest = null;
+    });
+    connectRequest = tracked;
+    return tracked;
   }
 
   async function connectAfterStop(options, failedEngine) {

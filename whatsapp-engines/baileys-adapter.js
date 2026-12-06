@@ -126,14 +126,35 @@ export function createBaileysAdapter({
       });
       nextSocket.ev.on('connection.update', update => {
         if (myGeneration !== generation || socket !== nextSocket) return;
+        const closeError = update.lastDisconnect?.error;
+        const closeCode = closeError?.output?.statusCode || closeError?.data?.statusCode || null;
+        if (update.connection || update.qr || closeError) {
+          console.info('[baileys-connection-update]', JSON.stringify({
+            connection: update.connection || null,
+            hasQr: Boolean(update.qr),
+            closeCode,
+            errorName: closeError?.name || null,
+            errorMessage: String(closeError?.message || '').slice(0, 180)
+          }));
+        }
+        if (update.connection === 'connecting') {
+          status = 'starting';
+          publish();
+        }
         if (update.qr && !phoneNumber) {
           status = 'waiting-for-link';
+          publish({ qrReceived: true });
           Promise.resolve(deps.QRCode?.toDataURL(update.qr, { width: 280, margin: 1, errorCorrectionLevel: 'M' }))
             .then(value => {
               if (myGeneration !== generation || socket !== nextSocket) return;
-              qr = value || ''; publish();
+              qr = value || '';
+              publish({ qrGenerated: Boolean(qr) });
+              if (!qr) {
+                lastError = 'QR diterima tetapi gambar QR gagal dibuat.';
+                publish();
+              }
             })
-            .catch(error => { lastError = 'QR gagal dibuat.'; publish(); console.warn('[baileys-adapter-qr]', error?.message || error); });
+            .catch(error => { lastError = 'QR gagal dibuat.'; publish({ qrGenerated: false }); console.warn('[baileys-adapter-qr]', error?.message || error); });
         }
         if (update.connection === 'open') {
           connected = true; status = 'connected'; qr = ''; pairingCode = ''; lastError = '';
@@ -149,8 +170,11 @@ export function createBaileysAdapter({
         }
         if (update.connection === 'close') {
           connected = false; qr = ''; status = 'disconnected';
-          lastError = update.lastDisconnect?.error?.message || 'Koneksi Baileys terputus.';
-          publish(); onEngineEvent({ type: 'disconnected', engine: 'baileys', reason: lastError });
+          lastError = closeCode
+            ? `Koneksi Baileys terputus (kode ${closeCode}): ${closeError?.message || 'tanpa keterangan'}`
+            : (closeError?.message || 'Koneksi Baileys terputus.');
+          publish({ closeCode });
+          onEngineEvent({ type: 'disconnected', engine: 'baileys', reason: lastError });
         }
         Promise.resolve(onConnectionUpdate(update, nextSocket)).catch(error => console.warn('[baileys-adapter-status]', error?.message || error));
       });

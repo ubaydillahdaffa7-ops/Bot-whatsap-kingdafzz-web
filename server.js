@@ -86,7 +86,19 @@ async function getRuntime(tenantId) {
     onStateChange: state => { runtime.state = state; }
   });
   const adapters = [
-    ['baileys', createBaileysAdapter({ ...common, onStateChange: state => { runtime.adapterStates.baileys = state; } })]
+    ['baileys', createBaileysAdapter({ ...common, onStateChange: state => {
+      runtime.adapterStates.baileys = state;
+      const now = new Date().toISOString();
+      if (state.status === 'connected' && state.connected) {
+        runtime.connectionJob = { ...runtime.connectionJob, status: 'connected', updatedAt: now, error: '' };
+      } else if (state.status === 'waiting-for-link') {
+        runtime.connectionJob = { ...runtime.connectionJob, status: 'waiting-for-link', updatedAt: now, error: '' };
+      } else if (state.status === 'disconnected' || state.status === 'error') {
+        runtime.connectionJob = { ...runtime.connectionJob, status: 'failed', updatedAt: now, error: String(state.lastError || 'Koneksi WhatsApp terputus.').slice(0, 500) };
+      } else if (state.status === 'starting') {
+        runtime.connectionJob = { ...runtime.connectionJob, status: 'starting', updatedAt: now };
+      }
+    } })]
   ];
   if (BROWSER_ENGINES_ENABLED) {
     adapters.push(
@@ -129,15 +141,23 @@ app.post('/internal/connect', requireInternal, async (req, res) => {
   if (!storageReady()) return res.status(503).json({ ok: false, error: 'Supabase dan kunci enkripsi worker belum dikonfigurasi.' });
   try {
     const runtime = await getRuntime(tenantId);
-    if (runtime.connectPromise) {
-      return res.status(202).json({ ok: true, accepted: true, ...publicStatus(runtime) });
+    if (runtime.connectPromise || ['starting', 'waiting-for-link', 'connected', 'reconnecting'].includes(runtime.connectionJob.status)) {
+      return res.status(202).json({ ok: true, accepted: true, duplicate: true, ...publicStatus(runtime) });
     }
     runtime.connectionJob = { status: 'starting', startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), error: '' };
     const work = runtime.manager.connect({ phoneNumber: method === 'text' ? phoneNumber : '' });
     runtime.connectPromise = work;
     work.then(result => {
-      runtime.connectionJob = { status: 'ready', startedAt: runtime.connectionJob.startedAt, updatedAt: new Date().toISOString(), error: '', engine: result.engine || 'baileys' };
-      console.log('[whatsapp-connect-ready]', tenantId, result.engine || 'baileys');
+      const connected = result?.connected === true;
+      const status = connected ? 'connected' : 'waiting-for-link';
+      runtime.connectionJob = {
+        status,
+        startedAt: runtime.connectionJob.startedAt,
+        updatedAt: new Date().toISOString(),
+        error: '',
+        engine: result.engine || 'baileys'
+      };
+      console.log(connected ? '[whatsapp-connected]' : '[whatsapp-waiting-for-link]', tenantId, result.engine || 'baileys');
     }).catch(error => {
       const attempts = Array.isArray(error?.attempts) ? error.attempts : [];
       const detail = attempts.map(item => {
