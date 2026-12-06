@@ -110,8 +110,8 @@ export function createBaileysAdapter({
         rejectInitial = error => { if (!initialSettled) { initialSettled = true; reject(error); } };
       });
       const initialTimer = setTimeout(() => {
-        rejectInitial(new Error('Baileys tidak menerima QR atau status terhubung dalam 20 detik; pindah ke mesin berikutnya.'));
-      }, 20000);
+        rejectInitial(new Error('Baileys tidak menerima QR atau status terhubung dalam 15 detik; pindah ke mesin berikutnya.'));
+      }, 15000);
       status = 'starting'; publish();
 
       nextSocket.ev.on('creds.update', async (...args) => {
