@@ -103,7 +103,16 @@ export function createBaileysAdapter({
         markOnlineOnConnect: false, syncFullHistory: false, generateHighQualityLinkPreview: false
       });
       socket = nextSocket;
-      status = 'waiting-for-link'; publish();
+      let resolveInitial, rejectInitial;
+      let initialSettled = false;
+      const initialReady = new Promise((resolve, reject) => {
+        resolveInitial = value => { if (!initialSettled) { initialSettled = true; resolve(value); } };
+        rejectInitial = error => { if (!initialSettled) { initialSettled = true; reject(error); } };
+      });
+      const initialTimer = setTimeout(() => {
+        rejectInitial(new Error('Baileys tidak menerima QR atau status terhubung dalam 20 detik; pindah ke mesin berikutnya.'));
+      }, 20000);
+      status = 'starting'; publish();
 
       nextSocket.ev.on('creds.update', async (...args) => {
         if (myGeneration !== generation || socket !== nextSocket) return;
@@ -152,14 +161,20 @@ export function createBaileysAdapter({
               if (!qr) {
                 lastError = 'QR diterima tetapi gambar QR gagal dibuat.';
                 publish();
+                rejectInitial(new Error(lastError));
+              } else {
+                status = 'waiting-for-link';
+                publish();
+                resolveInitial({ connected: false, pending: true, engine: 'baileys', qr, status });
               }
             })
-            .catch(error => { lastError = 'QR gagal dibuat.'; publish({ qrGenerated: false }); console.warn('[baileys-adapter-qr]', error?.message || error); });
+            .catch(error => { lastError = 'QR gagal dibuat.'; publish({ qrGenerated: false }); rejectInitial(new Error(lastError)); console.warn('[baileys-adapter-qr]', error?.message || error); });
         }
         if (update.connection === 'open') {
           connected = true; status = 'connected'; qr = ''; pairingCode = ''; lastError = '';
           publish({ displayName: nextSocket.user?.name || nextSocket.user?.verifiedName || '' });
           onEngineEvent({ type: 'connected', engine: 'baileys' });
+          resolveInitial({ connected: true, engine: 'baileys', status });
           exportSession(directory)
             .then(value => Object.keys(value).length ? persistSession(value) : undefined)
             .catch(error => {
@@ -174,6 +189,7 @@ export function createBaileysAdapter({
             ? `Koneksi Baileys terputus (kode ${closeCode}): ${closeError?.message || 'tanpa keterangan'}`
             : (closeError?.message || 'Koneksi Baileys terputus.');
           publish({ closeCode });
+          rejectInitial(new Error(lastError));
           onEngineEvent({ type: 'disconnected', engine: 'baileys', reason: lastError });
         }
         Promise.resolve(onConnectionUpdate(update, nextSocket)).catch(error => console.warn('[baileys-adapter-status]', error?.message || error));
@@ -192,8 +208,13 @@ export function createBaileysAdapter({
         pairingCode = String(code || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
         if (!pairingCode) throw new Error('Baileys tidak mengembalikan kode pairing.');
         status = 'waiting-for-link'; publish();
+        resolveInitial({ connected: false, pending: true, engine: 'baileys', qr, pairingCode, status });
       }
-      return { connected, pending: !connected, engine: 'baileys', qr, pairingCode, status };
+      try {
+        return await initialReady;
+      } finally {
+        clearTimeout(initialTimer);
+      }
     })().catch(error => {
       if (myGeneration === generation) {
         connected = false; status = 'error'; lastError = error?.message || 'Baileys gagal dimulai.'; publish();
