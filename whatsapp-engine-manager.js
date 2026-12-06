@@ -1,7 +1,8 @@
 const ENGINE_ORDER = Object.freeze(['baileys', 'whatsapp-web.js', 'wppconnect', 'open-wa']);
 
 export function createWhatsAppEngineManager({
-  tenantId, loadSession, saveSession, deleteSession, notifyOwner = async () => {}, onStateChange = () => {}
+  tenantId, loadSession, saveSession, deleteSession, notifyOwner = async () => {}, onStateChange = () => {},
+  startupTimeoutMs, pairingTimeoutMs = 75000
 }) {
   if (!tenantId) throw new Error('tenantId wajib diisi.');
   if (typeof loadSession !== 'function' || typeof saveSession !== 'function') throw new Error('Penyimpanan sesi per mesin wajib disediakan.');
@@ -18,7 +19,12 @@ export function createWhatsAppEngineManager({
   let connectRequest = null;
   let state = { status: 'idle', activeEngine: null, lastError: '', attempts: [] };
   const configuredTimeout = Number(process.env.WHATSAPP_ENGINE_START_TIMEOUT_MS || 18000);
-  const startTimeoutMs = Number.isFinite(configuredTimeout) ? Math.max(12000, Math.min(60000, configuredTimeout)) : 25000;
+  const startTimeoutMs = Number.isFinite(Number(startupTimeoutMs))
+    ? Math.max(1, Number(startupTimeoutMs))
+    : (Number.isFinite(configuredTimeout) ? Math.max(12000, Math.min(60000, configuredTimeout)) : 25000);
+  const textPairingTimeoutMs = Number.isFinite(Number(pairingTimeoutMs))
+    ? Math.max(startTimeoutMs, Number(pairingTimeoutMs))
+    : Math.max(startTimeoutMs, 75000);
 
   const publish = patch => {
     state = { ...state, ...patch };
@@ -89,12 +95,13 @@ export function createWhatsAppEngineManager({
       }));
       // Prevent a late rejection from an adapter that is stopped after its timeout.
       startTask.catch(() => {});
+      const engineTimeoutMs = id === 'baileys' && options.phoneNumber ? textPairingTimeoutMs : startTimeoutMs;
       let timeoutHandle;
       try {
         result = await Promise.race([
           startTask,
           new Promise((_, reject) => {
-            timeoutHandle = setTimeout(() => reject(new Error(`Startup ${id} melewati batas waktu ${startTimeoutMs} ms.`)), startTimeoutMs);
+            timeoutHandle = setTimeout(() => reject(new Error(`Startup ${id} melewati batas waktu ${engineTimeoutMs} ms.`)), engineTimeoutMs);
           })
         ]);
       } finally {
