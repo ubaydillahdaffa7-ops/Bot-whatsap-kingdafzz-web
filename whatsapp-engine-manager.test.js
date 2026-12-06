@@ -165,3 +165,27 @@ test('duplicate disconnect events trigger only one failover and never start two 
   assert.equal(manager.getStatus().activeEngine, 'whatsapp-web.js');
   assert.deepEqual(calls, ['stop:baileys', 'start:webjs']);
 });
+
+
+test('duplicate connect while Baileys is waiting for QR reuses the active pending attempt', async () => {
+  let starts = 0;
+  const manager = createWhatsAppEngineManager({
+    tenantId: 'tenant-duplicate-connect',
+    loadSession: async () => null,
+    saveSession: async () => {}
+  });
+  manager.register('baileys', {
+    start: async () => {
+      starts += 1;
+      return { pending: true, connected: false, status: 'waiting-for-link' };
+    },
+    stop: async () => {}
+  });
+  const first = await manager.connect();
+  const second = await manager.connect();
+  assert.equal(first.pending, true);
+  assert.equal(second.pending, true);
+  assert.equal(second.reused, true);
+  assert.equal(starts, 1);
+  assert.equal(manager.getStatus().status, 'waiting-for-link');
+});
