@@ -135,6 +135,22 @@ app.post('/internal/connect', requireInternal, async (req, res) => {
     res.status(503).json({ ok: false, error: String(error?.message || 'Koneksi WhatsApp gagal.').slice(0, 240), attempts: error.attempts || [] });
   }
 });
+app.post('/internal/logout', requireInternal, async (req, res) => {
+  const tenantId = String(req.body?.tenantId || '');
+  if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
+  const runtime = runtimes.get(tenantId);
+  if (!runtime) {
+    for (const id of ['baileys', 'whatsapp-web.js', 'wppconnect', 'open-wa']) {
+      await (async () => {
+        const key = `whatsapp:${id}:auth`;
+        await import('./store.js').then(({ saveSession }) => saveSession(tenantId, key, null));
+      })();
+    }
+    return res.json({ ok: true, status: 'logged-out' });
+  }
+  await runtime.manager.clearSession();
+  res.json({ ok: true, ...publicStatus(runtime) });
+});
 app.post('/internal/disconnect', requireInternal, async (req, res) => {
   const tenantId = String(req.body?.tenantId || '');
   if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
