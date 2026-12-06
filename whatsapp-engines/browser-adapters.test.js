@@ -194,3 +194,31 @@ test('browser adapters reuse an existing pending link attempt instead of opening
   assert.equal(openCreates, 1);
   await open.stop();
 });
+
+test('Open-WA closes a browser client that finishes launching after cancellation', async () => {
+  const ev = new EventEmitter();
+  let releaseCreate;
+  let stopCount = 0;
+  const adapter = createOpenWaAdapter({
+    dataDir: '/tmp/dafzz-openwa-late-cleanup',
+    sessionDataEncryptionKey: Buffer.alloc(32, 11).toString('base64'),
+    loadDependencies: async () => ({
+      ev,
+      QRCode: qrEncoder,
+      create: options => {
+        setImmediate(() => ev.emit('launch.auth.qr.generated', { details: { qr: 'late-cleanup-qr' } }, options.sessionId));
+        return new Promise(resolve => { releaseCreate = resolve; });
+      }
+    })
+  });
+  const starting = adapter.start({ tenantId: 'openwa-late-cleanup' });
+  const deadline = Date.now() + 1500;
+  while (!releaseCreate && Date.now() < deadline) await wait(5);
+  assert.equal(typeof releaseCreate, 'function');
+  const result = await starting;
+  assert.equal(result.pending, true);
+  await adapter.stop();
+  releaseCreate({ stop: async () => { stopCount += 1; } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stopCount, 1);
+});

@@ -17,7 +17,7 @@ export function createWhatsAppEngineManager({
   let failoverPromise = null;
   let connectRequest = null;
   let state = { status: 'idle', activeEngine: null, lastError: '', attempts: [] };
-  const configuredTimeout = Number(process.env.WHATSAPP_ENGINE_START_TIMEOUT_MS || 25000);
+  const configuredTimeout = Number(process.env.WHATSAPP_ENGINE_START_TIMEOUT_MS || 18000);
   const startTimeoutMs = Number.isFinite(configuredTimeout) ? Math.max(12000, Math.min(60000, configuredTimeout)) : 25000;
 
   const publish = patch => {
