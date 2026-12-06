@@ -1,0 +1,11 @@
+# Isolated WAHA GOWS smoke-test service; does not modify the production Node/Baileys service.
+FROM devlikeapro/waha:gows
+
+ENV WHATSAPP_DEFAULT_ENGINE=GOWS
+ENV WHATSAPP_API_HOSTNAME=0.0.0.0
+ENV WHATSAPP_API_PORT=10000
+ENV PORT=10000
+ENV WAHA_DASHBOARD_ENABLED=false
+ENV WHATSAPP_SWAGGER_ENABLED=false
+ENV WAHA_PRINT_QR=false
+ENV WAHA_API_KEY_EXCLUDE_PATH=health,ping
