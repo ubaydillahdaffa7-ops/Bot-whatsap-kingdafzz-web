@@ -17,6 +17,7 @@ export function createWhatsAppEngineManager({
   let generation = 0;
   let failoverPromise = null;
   let connectRequest = null;
+  let startingEngine = null;
   let state = { status: 'idle', activeEngine: null, lastError: '', attempts: [] };
   const configuredTimeout = Number(process.env.WHATSAPP_ENGINE_START_TIMEOUT_MS || 18000);
   const startTimeoutMs = Number.isFinite(Number(startupTimeoutMs))
@@ -84,6 +85,7 @@ export function createWhatsAppEngineManager({
     };
 
     publish({ status: 'starting', activeEngine: null, lastError: '' });
+    startingEngine = id;
     let result;
     try {
       const startTask = Promise.resolve(adapter.start({
@@ -112,6 +114,7 @@ export function createWhatsAppEngineManager({
       }
     } catch (error) {
       try { await adapter.stop({ reason: 'start-failed' }); } catch {}
+      if (startingEngine === id) startingEngine = null;
       throw error;
     }
 
@@ -119,6 +122,7 @@ export function createWhatsAppEngineManager({
       try { await adapter.stop({ reason: 'superseded' }); } catch {}
       throw new Error('Percobaan koneksi dibatalkan.');
     }
+    if (startingEngine === id) startingEngine = null;
     active = { id, adapter };
     publish({ status: result.connected ? 'connected' : 'waiting-for-link', activeEngine: id, lastError: '' });
     for (const event of queuedEvents) handleEngineEvent(event);
@@ -206,7 +210,7 @@ export function createWhatsAppEngineManager({
     const pending = connectRequest;
     if (!pending) return false;
     ++generation;
-    const target = active?.adapter || adapters.get(state.activeEngine) || adapters.get('baileys');
+    const target = active?.adapter || adapters.get(startingEngine || state.activeEngine || 'baileys');
     if (target) {
       try { await target.stop({ reason }); } catch {}
     }
