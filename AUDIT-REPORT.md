@@ -182,6 +182,10 @@ Changes now committed on `migration/full-bot-engine` only:
 
 Validation status:
 - Changes are committed to migration branches only.
-- CI has not yet completed for these commits at the time this section was written.
+- GitHub Actions CI PASSED for both migration branches: Server 1 syntax check + tenant isolation test; Server 2 syntax check + full Node test suite including the new encrypted-session round-trip test.
 - No Render environment variables were changed, no Supabase data/schema was modified, and no production deploy was triggered.
 - This patch does not yet migrate Telegram, TikTok, or command handlers, and does not solve the existing WhatsApp group-event relay gap.
+
+- Draft review PRs created for review without merging:
+  - Server 1: https://github.com/ubaydillahdaffa7-ops/Bot-Tiktok-KingDafzz-V2/pull/11
+  - Server 2: https://github.com/ubaydillahdaffa7-ops/Bot-whatsap-kingdafzz-web/pull/11
