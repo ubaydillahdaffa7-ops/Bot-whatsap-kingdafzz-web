@@ -20,7 +20,7 @@ test('encrypted WhatsApp session is serialized as text and can be read back', as
         return new Response(null, { status: 204 });
       }
       assert.match(String(url), new RegExp('user_id=eq\\.' + tenantId));
-      assert.match(String(url), /platform=eq\\.whatsapp/);
+      assert.ok(String(url).includes('platform=eq.whatsapp'));
       return new Response(JSON.stringify(storedRow ? [storedRow] : []), {
         status: 200,
         headers: { 'Content-Type': 'application/json' }
