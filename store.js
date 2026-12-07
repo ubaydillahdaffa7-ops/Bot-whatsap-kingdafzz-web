@@ -77,7 +77,7 @@ export async function saveSession(tenantId, sessionKey, payload) {
       user_id: tenantId,
       platform: 'whatsapp',
       session_key: sessionKey,
-      encrypted_payload: encrypt(payload),
+      encrypted_payload: JSON.stringify(encrypt(payload)),
       metadata: { engine: sessionKey.split(':')[1], storage: 'encrypted-supabase' },
       updated_at: new Date().toISOString()
     })
