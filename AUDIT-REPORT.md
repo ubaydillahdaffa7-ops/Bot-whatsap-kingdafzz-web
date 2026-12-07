@@ -115,13 +115,13 @@ Both Render services are Free plan services in Singapore.
 
 Server 2:
 - Render event at 2026-12-06 04:49:47 UTC records server_failed with oomKilled memoryLimit 512Mi.
+- Logs immediately before the crash show Baileys failing to produce a QR, followed by a WPPConnect browser fallback reporting `WPP.isReady not reached after 120000ms`; Render then records `oomKilled` with a 512 MiB limit at 04:49:47 UTC. The sequence strongly implicates the browser-based failover path as the memory spike trigger, although the platform event does not identify a process-level allocation trace.
 - The memory metric at 2026-12-06 04:00 UTC was 533,356,540 bytes (about 508.7 MiB), consistent with the 512 MiB OOM event.
-- This is confirmed OOM evidence, not speculation.
-- Current code keeps browser engines disabled by default; retain that setting on this Free instance. Do not enable Chromium-based fallback on 512 MiB.
+- This is confirmed OOM evidence, not speculation. A later main deployment added a low-memory browser-engine guard; keep browser engines disabled on this Free instance and verify the guard under load before considering any browser fallback.
 - Latest five main-branch Render deployments are reported live/deploy succeeded. Latest five main-branch GitHub Actions runs returned success.
 
 Server 1:
-- Render event at 2026-12-06 05:03:06 UTC records server_failed with nonZeroExit 1, followed by server_available. The event does not identify OOM; do not label it an OOM without further logs.
+- Render event at 2026-12-06 05:03:06 UTC records server_failed with nonZeroExit 1. Logs immediately before it show repeated `[whatsapp-start] ... HTTP 502` from the worker; the fatal stack points to `whatsappWorkerRequest` called by `stopWhatsAppWorker` during the WhatsApp logout route. This is evidence of an unhandled worker-unavailable error taking down Server 1, not evidence of an S1 OOM.
 - Service is Free and Docker-based.
 - No current main-branch GitHub Actions run was returned for the S1 workflow query. The workflow is scoped to a feature branch push and PRs targeting main; a current green check for audited main was not verified.
 
