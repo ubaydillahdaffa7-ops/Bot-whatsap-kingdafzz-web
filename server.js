@@ -16,8 +16,8 @@ const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = path.resolve(process.env.APP_DATA_DIR || '.data');
 const INTERNAL_SECRET = String(process.env.WHATSAPP_WORKER_SECRET || '');
 // Browser-based WhatsApp engines can exceed the 512 MiB Render Free limit.
- // Require an explicit second acknowledgement so an old env flag alone cannot
- // silently re-enable Chromium and trigger another worker OOM.
+// Require an explicit second acknowledgement so an old env flag alone cannot
+// silently re-enable Chromium and trigger another worker OOM.
 const BROWSER_ENGINES_ENABLED = process.env.WHATSAPP_BROWSER_ENGINES_ENABLED === 'true'
   && process.env.WHATSAPP_BROWSER_ENGINES_CONFIRM === 'I_UNDERSTAND_BROWSER_MEMORY_RISK';
 const runtimes = new Map();
