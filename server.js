@@ -15,7 +15,11 @@ const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = path.resolve(process.env.APP_DATA_DIR || '.data');
 const INTERNAL_SECRET = String(process.env.WHATSAPP_WORKER_SECRET || '');
-const BROWSER_ENGINES_ENABLED = process.env.WHATSAPP_BROWSER_ENGINES_ENABLED === 'true';
+// Browser-based WhatsApp engines can exceed the 512 MiB Render Free limit.
+ // Require an explicit second acknowledgement so an old env flag alone cannot
+ // silently re-enable Chromium and trigger another worker OOM.
+const BROWSER_ENGINES_ENABLED = process.env.WHATSAPP_BROWSER_ENGINES_ENABLED === 'true'
+  && process.env.WHATSAPP_BROWSER_ENGINES_CONFIRM === 'I_UNDERSTAND_BROWSER_MEMORY_RISK';
 const runtimes = new Map();
 const browserEngineGuard = createBrowserEngineGuard();
 app.disable('x-powered-by');
@@ -133,7 +137,7 @@ app.get('/healthz', (_req, res) => res.json({
   uptimeSeconds: Math.floor(process.uptime()),
   storageConfigured: storageReady(),
   browserEnginesEnabled: BROWSER_ENGINES_ENABLED,
-  engines: ['baileys', 'whatsapp-web.js', 'wppconnect', 'open-wa'],
+  engines: BROWSER_ENGINES_ENABLED ? ['baileys', 'whatsapp-web.js', 'wppconnect', 'open-wa'] : ['baileys'],
   activeTenants: runtimes.size,
   browserFallback: browserEngineGuard.getStatus()
 }));
@@ -250,5 +254,8 @@ app.use((error, _req, res, _next) => {
 
 if (!INTERNAL_SECRET) console.warn('[config] WHATSAPP_WORKER_SECRET belum diatur; endpoint internal akan menolak semua permintaan.');
 if (!storageReady()) console.warn('[config] Supabase session storage belum lengkap; koneksi tidak akan diaktifkan.');
-if (BROWSER_ENGINES_ENABLED) console.warn('[config] Browser engines diaktifkan; pastikan paket browser dan Chromium sudah tersedia serta hosting cukup kuat.');
+if (process.env.WHATSAPP_BROWSER_ENGINES_ENABLED === 'true' && !BROWSER_ENGINES_ENABLED) {
+  console.warn('[config] Browser engines diminta tetapi dinonaktifkan: WHATSAPP_BROWSER_ENGINES_CONFIRM belum berisi acknowledgement yang diwajibkan.');
+}
+if (BROWSER_ENGINES_ENABLED) console.warn('[config] Browser engines diaktifkan dengan acknowledgement risiko RAM; jangan gunakan pada instance 512 MiB.');
 app.listen(PORT, '0.0.0.0', () => console.log('[worker] Bot-whatsap-kingdafzz-web listening on port ' + PORT));
