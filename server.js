@@ -144,9 +144,58 @@ app.get('/healthz', (_req, res) => res.json({
 app.get('/internal/status', requireInternal, async (req, res) => {
   const tenantId = String(req.query.tenantId || '');
   if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
-  const runtime = runtimes.get(tenantId);
+  let runtime = runtimes.get(tenantId);
+  if (!runtime && storageReady()) {
+    // Render may restart or sleep while the encrypted auth snapshot remains in
+    // Supabase. Rebuild the Baileys runtime only when a saved session exists;
+    // never create a fresh QR merely because the dashboard polls status.
+    try {
+      const engineIds = BROWSER_ENGINES_ENABLED
+        ? ['baileys', 'whatsapp-web.js', 'wppconnect', 'open-wa']
+        : ['baileys'];
+      let savedEngine = '';
+      for (const id of engineIds) {
+        const saved = await loadSession(tenantId, `whatsapp:${id}:auth`);
+        if (saved) { savedEngine = id; break; }
+      }
+      if (savedEngine) {
+        runtime = await getRuntime(tenantId);
+        runtime.connectionJob = {
+          status: 'starting',
+          startedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          error: '',
+          resumed: true
+        };
+        const work = runtime.manager.connect({});
+        runtime.connectPromise = work;
+        work.then(result => {
+          runtime.connectionJob = {
+            status: result?.connected ? 'connected' : 'waiting-for-link',
+            startedAt: runtime.connectionJob.startedAt,
+            updatedAt: new Date().toISOString(),
+            error: '',
+            engine: result?.engine || savedEngine,
+            resumed: true
+          };
+        }).catch(error => {
+          runtime.connectionJob = {
+            status: 'failed',
+            startedAt: runtime.connectionJob.startedAt,
+            updatedAt: new Date().toISOString(),
+            error: String(error?.message || 'Pemulihan sesi WhatsApp gagal.').slice(0, 700),
+            resumed: true
+          };
+          console.warn('[whatsapp-session-resume]', runtime.connectionJob.error);
+        }).finally(() => { runtime.connectPromise = null; });
+      }
+    } catch (error) {
+      console.warn('[whatsapp-session-restore-check]', String(error?.message || error).slice(0, 240));
+      return res.status(503).json({ ok: false, error: 'Status sesi tersimpan belum dapat diperiksa.' });
+    }
+  }
   if (!runtime) return res.json({ ok: true, status: 'idle', activeEngine: null, connection: null });
-  res.json({ ok: true, ...publicStatus(runtime) });
+  return res.json({ ok: true, ...publicStatus(runtime) });
 });
 app.post('/internal/connect', requireInternal, async (req, res) => {
   const tenantId = String(req.body?.tenantId || '');
