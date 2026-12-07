@@ -169,3 +169,19 @@ Not done:
 - No live pairing/message integration test performed.
 
 This report is an audit artifact only. It is not a declaration that the full migration is complete.
+
+
+## 10. First corrective patch on migration branch (2026-12-07)
+
+Changes now committed on `migration/full-bot-engine` only:
+- Server 2 `store.js`: serialize the AES-GCM envelope with `JSON.stringify` before writing to the Supabase `encrypted_payload TEXT` column. The existing reader already accepts both JSON text and object envelopes.
+- Server 2 `server.js`: browser/Chromium adapters now require BOTH `WHATSAPP_BROWSER_ENGINES_ENABLED=true` and the explicit `WHATSAPP_BROWSER_ENGINES_CONFIRM=I_UNDERSTAND_BROWSER_MEMORY_RISK` acknowledgement. This prevents an old single env flag from silently re-enabling the high-memory fallback. Health output now lists only enabled adapters.
+- Server 2 `store.test.js`: added a mocked-fetch encrypted session save/load round-trip test, including the text-column contract and tenant-scoped query.
+- Server 1 `server.js`: WhatsApp stop/logout routes now catch worker-unavailable/502 errors and return a controlled 502 response. They only mark the connector disabled after the worker confirms stop/logout, avoiding an unhandled async route rejection and avoiding false dashboard state.
+- Both `.env.example` files now document the worker settings and browser safety acknowledgement.
+
+Validation status:
+- Changes are committed to migration branches only.
+- CI has not yet completed for these commits at the time this section was written.
+- No Render environment variables were changed, no Supabase data/schema was modified, and no production deploy was triggered.
+- This patch does not yet migrate Telegram, TikTok, or command handlers, and does not solve the existing WhatsApp group-event relay gap.
