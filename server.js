@@ -21,6 +21,7 @@ const INTERNAL_SECRET = String(process.env.WHATSAPP_WORKER_SECRET || '');
 const BROWSER_ENGINES_ENABLED = process.env.WHATSAPP_BROWSER_ENGINES_ENABLED === 'true'
   && process.env.WHATSAPP_BROWSER_ENGINES_CONFIRM === 'I_UNDERSTAND_BROWSER_MEMORY_RISK';
 const runtimes = new Map();
+const runtimePromises = new Map();
 const browserEngineGuard = createBrowserEngineGuard();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
@@ -77,6 +78,8 @@ async function relayInbound(tenantId, engine, event) {
 }
 async function getRuntime(tenantId) {
   if (runtimes.has(tenantId)) return runtimes.get(tenantId);
+  if (runtimePromises.has(tenantId)) return runtimePromises.get(tenantId);
+  const pending = (async () => {
   await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
   const runtime = { adapterStates: {}, connectionJob: { status: 'idle', startedAt: null, updatedAt: null, error: '' }, connectPromise: null };
   const common = {
@@ -128,6 +131,13 @@ async function getRuntime(tenantId) {
   for (const [id, adapter] of adapters) runtime.manager.register(id, adapter);
   runtimes.set(tenantId, runtime);
   return runtime;
+  })();
+  runtimePromises.set(tenantId, pending);
+  try {
+    return await pending;
+  } finally {
+    if (runtimePromises.get(tenantId) === pending) runtimePromises.delete(tenantId);
+  }
 }
 
 app.get('/healthz', (_req, res) => res.json({
@@ -160,6 +170,9 @@ app.get('/internal/status', requireInternal, async (req, res) => {
       }
       if (savedEngine) {
         runtime = await getRuntime(tenantId);
+        // Status is polled frequently by the dashboard. Only the first poll may
+        // start recovery; later polls reuse the same in-flight runtime operation.
+        if (!runtime.connectPromise && !['starting', 'switching-engine', 'connected', 'waiting-for-link'].includes(runtime.connectionJob.status)) {
         runtime.connectionJob = {
           status: 'starting',
           startedAt: new Date().toISOString(),
@@ -167,7 +180,7 @@ app.get('/internal/status', requireInternal, async (req, res) => {
           error: '',
           resumed: true
         };
-        const work = runtime.manager.connect({});
+        const work = runtime.manager.connect({ preferredEngine: savedEngine });
         runtime.connectPromise = work;
         work.then(result => {
           runtime.connectionJob = {
@@ -188,6 +201,7 @@ app.get('/internal/status', requireInternal, async (req, res) => {
           };
           console.warn('[whatsapp-session-resume]', runtime.connectionJob.error);
         }).finally(() => { runtime.connectPromise = null; });
+        }
       }
     } catch (error) {
       console.warn('[whatsapp-session-restore-check]', String(error?.message || error).slice(0, 240));
