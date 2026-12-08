@@ -5,7 +5,7 @@ process.env.SUPABASE_URL = 'https://dafzz-test.supabase.co';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
 process.env.DAFZZ_ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
-const { loadSession, saveSession } = await import('./store.js');
+const { loadSession, saveSession, listSessions } = await import('./store.js');
 const tenantId = '123e4567-e89b-42d3-a456-426614174000';
 
 test('encrypted WhatsApp session is serialized as text and can be read back', async () => {
@@ -87,5 +87,40 @@ test('TikTok Bridge credentials are encrypted in the TikTok platform namespace',
     assert.equal(typeof storedRow.encrypted_payload, 'string');
     assert.equal(storedRow.encrypted_payload.includes('secret-token'), false);
     assert.deepEqual(await loadSession(tenantId, 'tiktok:bridge-config', 'tiktok'), config);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test('inbound queue listing uses a PostgREST SQL LIKE wildcard and tenant scope', async () => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  try {
+    globalThis.fetch = async (url, options = {}) => {
+      captured = { url: String(url), method: options.method || 'GET' };
+      return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    const rows = await listSessions(tenantId, 'inbound:telegram:', 'telegram');
+    assert.deepEqual(rows, []);
+    const params = new URL(captured.url).searchParams;
+    assert.equal(params.get('user_id'), 'eq.' + tenantId);
+    assert.equal(params.get('platform'), 'eq.telegram');
+    assert.equal(params.get('session_key'), 'like.inbound:telegram:%');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('saving a null session deletes only the exact tenant platform session', async () => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  try {
+    globalThis.fetch = async (url, options = {}) => {
+      captured = { url: String(url), method: options.method || 'GET', headers: options.headers || {} };
+      return new Response(null, { status: 204 });
+    };
+    await saveSession(tenantId, 'inbound:telegram:evt-1', null, 'telegram');
+    assert.equal(captured.method, 'DELETE');
+    const params = new URL(captured.url).searchParams;
+    assert.equal(params.get('user_id'), 'eq.' + tenantId);
+    assert.equal(params.get('platform'), 'eq.telegram');
+    assert.equal(params.get('session_key'), 'eq.inbound:telegram:evt-1');
   } finally { globalThis.fetch = originalFetch; }
 });
