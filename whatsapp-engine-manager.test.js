@@ -243,3 +243,31 @@ test('Baileys text pairing receives a longer startup timeout than normal QR star
   assert.equal(result.pairingCode, 'ABCD1234');
 });
 
+
+
+test('session recovery can prefer the engine that owns the saved session', async () => {
+  const calls = [];
+  const manager = createWhatsAppEngineManager({
+    tenantId: 'tenant-preferred-engine',
+    loadSession: async (_tenant, key) => { calls.push('load:' + key); return { saved: true }; },
+    saveSession: async () => {}
+  });
+  manager.register('baileys', {
+    start: async () => { calls.push('start:baileys'); return { pending: true }; },
+    stop: async () => {}
+  });
+  manager.register('whatsapp-web.js', {
+    start: async options => {
+      calls.push('start:webjs');
+      assert.equal(options.session.saved, true);
+      return { connected: true };
+    },
+    stop: async () => {}
+  });
+  const result = await manager.connect({ preferredEngine: 'whatsapp-web.js' });
+  assert.equal(result.engine, 'whatsapp-web.js');
+  assert.deepEqual(calls, [
+    'load:whatsapp:whatsapp-web.js:auth',
+    'start:webjs'
+  ]);
+});
