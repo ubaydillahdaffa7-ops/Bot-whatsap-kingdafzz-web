@@ -25,6 +25,36 @@ const runtimes = new Map();
 const runtimePromises = new Map();
 const browserEngineGuard = createBrowserEngineGuard();
 app.disable('x-powered-by');
+app.post('/webhooks/tiktok/:tenantId', express.raw({ type: 'application/json', limit: '64kb' }), async (req, res) => {
+  const tenantId = String(req.params.tenantId || '');
+  if (!validTenant(tenantId) || !Buffer.isBuffer(req.body)) return res.status(404).send('Webhook tidak ditemukan.');
+  let config;
+  try { config = await loadSession(tenantId, 'tiktok:bridge-config', 'tiktok'); }
+  catch { return res.status(503).send('Konfigurasi webhook belum tersedia.'); }
+  if (!config?.enabled || !config.webhookSecret) return res.status(410).send('Webhook TikTok belum diaktifkan.');
+  const raw = req.body;
+  const header = String(req.get('X-TTDM-Signature') || '');
+  const eventId = String(req.get('X-TTDM-Event-ID') || '');
+  const match = header.match(/^t=(\d+),v1=([a-f0-9]{64})$/i);
+  if (!match || !eventId) return res.status(401).send('Signature tidak valid.');
+  const timestamp = Number(match[1]);
+  if (!Number.isFinite(timestamp) || Math.abs(Date.now() / 1000 - timestamp) > 300) return res.status(401).send('Webhook kedaluwarsa.');
+  const expected = crypto.createHmac('sha256', config.webhookSecret).update(String(timestamp) + '.').update(raw).digest('hex');
+  const supplied = Buffer.from(match[2], 'hex');
+  const wanted = Buffer.from(expected, 'hex');
+  if (supplied.length !== wanted.length || !crypto.timingSafeEqual(supplied, wanted)) return res.status(401).send('Signature tidak valid.');
+  let event;
+  try { event = JSON.parse(raw.toString('utf8')); } catch { return res.status(400).send('JSON tidak valid.'); }
+  if (String(event?.id || '') !== eventId) return res.status(401).send('Event ID tidak cocok.');
+  try {
+    await relayInbound(tenantId, 'tiktok-bridge', event, 'tiktok');
+    return res.status(200).json({ accepted: true });
+  } catch (error) {
+    console.warn('[tiktok-relay]', String(error?.message || error).slice(0, 240));
+    return res.status(503).json({ accepted: false });
+  }
+});
+
 app.use(express.json({ limit: '1mb' }));
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -322,6 +352,47 @@ app.post('/internal/disconnect', requireInternal, async (req, res) => {
   await runtime.manager.disconnect('manual');
   runtime.connectionJob = { status: 'idle', startedAt: null, updatedAt: new Date().toISOString(), error: '' };
   res.json({ ok: true, ...publicStatus(runtime) });
+});
+
+
+app.post('/internal/tiktok/config', requireInternal, async (req, res) => {
+  const tenantId = String(req.body?.tenantId || '');
+  if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
+  const bridgeBaseUrl = String(req.body?.bridgeBaseUrl || '').trim().replace(/\/$/, '');
+  const bridgeApiToken = String(req.body?.bridgeApiToken || '').trim();
+  const webhookSecret = String(req.body?.webhookSecret || '').trim();
+  const enabled = req.body?.enabled === true;
+  if (bridgeBaseUrl && (!/^https:\/\//i.test(bridgeBaseUrl) || bridgeBaseUrl.length > 500)) return res.status(400).json({ ok: false, error: 'URL Bridge harus HTTPS.' });
+  if (bridgeApiToken.length > 2000 || webhookSecret.length > 1000) return res.status(400).json({ ok: false, error: 'Konfigurasi TikTok terlalu panjang.' });
+  if (!bridgeBaseUrl || !bridgeApiToken || !webhookSecret) {
+    await saveSession(tenantId, 'tiktok:bridge-config', null, 'tiktok');
+    return res.json({ ok: true, configured: false });
+  }
+  await saveSession(tenantId, 'tiktok:bridge-config', { bridgeBaseUrl, bridgeApiToken, webhookSecret, enabled }, 'tiktok');
+  return res.json({ ok: true, configured: true, enabled });
+});
+app.post('/internal/tiktok/send', requireInternal, async (req, res) => {
+  const tenantId = String(req.body?.tenantId || '');
+  const conversationId = String(req.body?.conversationId || '').trim();
+  const message = String(req.body?.message || '').trim();
+  const idempotencyKey = String(req.body?.idempotencyKey || '').trim().slice(0, 180);
+  if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
+  if (!conversationId || conversationId.length > 300 || !message || message.length > 3900) return res.status(400).json({ ok: false, error: 'Tujuan atau pesan tidak valid.' });
+  try {
+    const config = await loadSession(tenantId, 'tiktok:bridge-config', 'tiktok');
+    if (!config?.enabled || !config.bridgeBaseUrl || !config.bridgeApiToken) return res.status(409).json({ ok: false, error: 'TikTok Bridge belum dikonfigurasi.' });
+    const response = await fetch(config.bridgeBaseUrl.replace(/\/$/, '') + '/v1/messages', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + config.bridgeApiToken, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey || crypto.randomUUID() },
+      body: JSON.stringify({ conversation_id: conversationId, text: message }),
+      signal: AbortSignal.timeout(12000)
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) return res.status(502).json({ ok: false, error: String(payload.detail || payload.message || 'TikTok Bridge menolak pesan.').slice(0, 300) });
+    return res.json({ ok: true, sent: true });
+  } catch (error) {
+    return res.status(503).json({ ok: false, error: String(error?.message || 'Pengiriman TikTok gagal.').slice(0, 300) });
+  }
 });
 
 app.post('/internal/telegram/connect', requireInternal, async (req, res) => {
