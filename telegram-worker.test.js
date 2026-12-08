@@ -27,7 +27,15 @@ test('Telegram worker stores its token encrypted, relays updates, and persists o
           return new Response(null, { status: 204 });
         }
         const params = new URL(url).searchParams;
-        const key = params.get('user_id').replace('eq.', '') + ':' + params.get('platform').replace('eq.', '') + ':' + params.get('session_key').replace('eq.', '');
+        const user = params.get('user_id').replace('eq.', '');
+        const platform = params.get('platform').replace('eq.', '');
+        const sessionFilter = params.get('session_key') || '';
+        if (sessionFilter.startsWith('like.')) {
+          const prefix = sessionFilter.slice(5).split('*')[0];
+          const matches = [...rows.entries()].filter(([key]) => key.startsWith(user + ':' + platform + ':' + prefix)).map(([, row]) => row);
+          return new Response(JSON.stringify(matches), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        const key = user + ':' + platform + ':' + sessionFilter.replace('eq.', '');
         const row = rows.get(key);
         return new Response(JSON.stringify(row ? [row] : []), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }

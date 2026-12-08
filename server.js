@@ -9,7 +9,8 @@ import { createWhatsAppWebJsAdapter } from './whatsapp-engines/whatsapp-webjs-ad
 import { createWppConnectAdapter } from './whatsapp-engines/wppconnect-adapter.js';
 import { createOpenWaAdapter } from './whatsapp-engines/open-wa-adapter.js';
 import { createBrowserEngineGuard } from './whatsapp-engines/browser-engine-guard.js';
-import { loadSession, saveSession, storageReady } from './store.js';
+import { loadSession, saveSession, listSessions, storageReady } from './store.js';
+import { createInboundQueue } from './inbound-queue.js';
 import { startTelegramWorker, stopTelegramWorker, getTelegramWorkerStatus } from './telegram-worker.js';
 
 const app = express();
@@ -91,23 +92,27 @@ function publicStatus(runtime) {
     lastError: adapter.lastError || ''
   } : null };
 }
-async function relayInbound(tenantId, engine, event, platform = 'whatsapp') {
-  const target = String(process.env.WHATSAPP_MAIN_WEBHOOK_URL || '');
-  const secret = String(process.env.WHATSAPP_MAIN_WEBHOOK_SECRET || '');
-  if (!target || !secret) {
-    console.warn('[inbound] Webhook utama belum dikonfigurasi; pesan masuk belum diteruskan.');
-    return;
+const inboundQueue = createInboundQueue({
+  listPending: (tenantId, prefix, platform) => listSessions(tenantId, prefix, platform),
+  savePending: (tenantId, key, payload, platform) => saveSession(tenantId, key, payload, platform),
+  deletePending: (tenantId, key, platform) => saveSession(tenantId, key, null, platform),
+  deliver: async record => {
+    const target = String(process.env.WHATSAPP_MAIN_WEBHOOK_URL || '');
+    const secret = String(process.env.WHATSAPP_MAIN_WEBHOOK_SECRET || '');
+    if (!target || !secret) throw new Error('Webhook utama belum dikonfigurasi.');
+    const { platform, engine, event, receivedAt } = record.payload;
+    const body = JSON.stringify({ platform, tenantId: record.tenantId, engine, event, receivedAt });
+    if (Buffer.byteLength(body) > 500000) throw new Error('Pesan masuk melebihi batas relay.');
+    const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
+    const response = await fetch(target, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DAFZZ-Signature': signature },
+      body, signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) throw new Error('Webhook bot utama menolak pesan (HTTP ' + response.status + ').');
   }
-  const body = JSON.stringify({ platform, tenantId, engine, event, receivedAt: new Date().toISOString() });
-  if (Buffer.byteLength(body) > 500000) return;
-  const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
-  const response = await fetch(target, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-DAFZZ-Signature': signature },
-    body,
-    signal: AbortSignal.timeout(10000)
-  });
-  if (!response.ok) throw new Error('Webhook bot utama menolak pesan (HTTP ' + response.status + ').');
+});
+async function relayInbound(tenantId, engine, event, platform = 'whatsapp') {
+  return inboundQueue({ tenantId, engine, event, platform });
 }
 async function getRuntime(tenantId) {
   if (runtimes.has(tenantId)) return runtimes.get(tenantId);

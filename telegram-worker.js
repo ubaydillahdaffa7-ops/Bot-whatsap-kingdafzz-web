@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { loadSession, saveSession } from './store.js';
+import { loadSession, saveSession, listSessions } from './store.js';
+import { createInboundQueue } from './inbound-queue.js';
 
 const runtimes = new Map();
 const starts = new Map();
@@ -13,15 +14,24 @@ async function telegramCall(token, method, body = {}, timeout = 30000) {
   if (!response.ok || payload.ok !== true) throw new Error(String(payload.description || 'Telegram API HTTP ' + response.status).slice(0, 240));
   return payload.result;
 }
+const inboundQueue = createInboundQueue({
+  listPending: (tenantId, prefix, platform) => listSessions(tenantId, prefix, platform),
+  savePending: (tenantId, key, payload, platform) => saveSession(tenantId, key, payload, platform),
+  deletePending: (tenantId, key, platform) => saveSession(tenantId, key, null, platform),
+  deliver: async record => {
+    const target = String(process.env.WHATSAPP_MAIN_WEBHOOK_URL || '');
+    const secret = String(process.env.WHATSAPP_MAIN_WEBHOOK_SECRET || '');
+    if (!target || !secret) throw new Error('Webhook utama belum dikonfigurasi.');
+    const { platform, engine, event, receivedAt } = record.payload;
+    const body = JSON.stringify({ platform, tenantId: record.tenantId, engine, event, receivedAt });
+    if (Buffer.byteLength(body) > 500000) throw new Error('Update Telegram terlalu besar.');
+    const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
+    const response = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DAFZZ-Signature': signature }, body, signal: AbortSignal.timeout(12000) });
+    if (!response.ok) throw new Error('Server utama menolak update Telegram (HTTP ' + response.status + ').');
+  }
+});
 async function relay(tenantId, update) {
-  const target = String(process.env.WHATSAPP_MAIN_WEBHOOK_URL || '');
-  const secret = String(process.env.WHATSAPP_MAIN_WEBHOOK_SECRET || '');
-  if (!target || !secret) throw new Error('Webhook utama belum dikonfigurasi.');
-  const body = JSON.stringify({ platform: 'telegram', tenantId, engine: 'telegram-bot-api', event: { updates: [update] }, receivedAt: new Date().toISOString() });
-  if (Buffer.byteLength(body) > 500000) throw new Error('Update Telegram terlalu besar.');
-  const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
-  const response = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DAFZZ-Signature': signature }, body, signal: AbortSignal.timeout(12000) });
-  if (!response.ok) throw new Error('Server utama menolak update Telegram (HTTP ' + response.status + ').');
+  return inboundQueue({ tenantId, platform: 'telegram', engine: 'telegram-bot-api', event: { updates: [update] } });
 }
 function publicStatus(runtime) {
   return { running: Boolean(runtime?.running), connected: Boolean(runtime?.connected), username: runtime?.username || '', displayName: runtime?.displayName || '', lastError: runtime?.lastError || '', lastUpdateAt: runtime?.lastUpdateAt || null };

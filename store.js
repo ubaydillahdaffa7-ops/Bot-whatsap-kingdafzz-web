@@ -83,6 +83,23 @@ export async function saveSession(tenantId, sessionKey, payload, platform = 'wha
     })
   });
 }
+export async function listSessions(tenantId, prefix, platform = 'whatsapp') {
+  const q = new URLSearchParams({
+    select: 'session_key,encrypted_payload,metadata,updated_at',
+    user_id: 'eq.' + tenantId,
+    platform: 'eq.' + platform,
+    session_key: 'like.' + String(prefix || '') + '*',
+    order: 'updated_at.asc',
+    limit: '201'
+  });
+  const rows = await request('/rest/v1/dafzz_platform_sessions?' + q.toString());
+  return (Array.isArray(rows) ? rows : []).map(row => {
+    let envelope = row.encrypted_payload;
+    if (typeof envelope === 'string') envelope = JSON.parse(envelope);
+    return { sessionKey: String(row.session_key || ''), payload: decrypt(envelope), updatedAt: row.updated_at || null };
+  });
+}
+
 export function storageReady() {
   return Boolean(SUPABASE_URL && SERVICE_KEY && /^[a-f0-9]{64}$/i.test(ENCRYPTION_KEY));
 }
