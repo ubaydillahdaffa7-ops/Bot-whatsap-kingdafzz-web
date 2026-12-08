@@ -271,3 +271,23 @@ test('session recovery can prefer the engine that owns the saved session', async
     'start:webjs'
   ]);
 });
+
+
+test('manager forwards group actions only through the active adapter', async () => {
+  const calls = [];
+  const manager = createWhatsAppEngineManager({
+    tenantId: 'tenant-group-action-manager',
+    loadSession: async () => null,
+    saveSession: async () => {}
+  });
+  manager.register('baileys', {
+    start: async () => ({ connected: true }),
+    stop: async () => {},
+    groupAction: async (...args) => { calls.push(args); return 'group-action-ok'; }
+  });
+  await manager.connect();
+  const result = await manager.groupAction('123@g.us', 'close', { reason: 'test' });
+  assert.equal(result, 'group-action-ok');
+  assert.deepEqual(calls, [['123@g.us', 'close', { reason: 'test' }]]);
+  await manager.disconnect();
+});
