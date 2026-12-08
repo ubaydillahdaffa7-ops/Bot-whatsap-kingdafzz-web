@@ -23,6 +23,8 @@ const BROWSER_ENGINES_ENABLED = process.env.WHATSAPP_BROWSER_ENGINES_ENABLED ===
   && process.env.WHATSAPP_BROWSER_ENGINES_CONFIRM === 'I_UNDERSTAND_BROWSER_MEMORY_RISK';
 const runtimes = new Map();
 const runtimePromises = new Map();
+const tiktokSendQueues = new Map();
+const tiktokLastSentAt = new Map();
 const browserEngineGuard = createBrowserEngineGuard();
 app.disable('x-powered-by');
 app.post('/webhooks/tiktok/:tenantId', express.raw({ type: 'application/json', limit: '64kb' }), async (req, res) => {
@@ -381,14 +383,23 @@ app.post('/internal/tiktok/send', requireInternal, async (req, res) => {
   try {
     const config = await loadSession(tenantId, 'tiktok:bridge-config', 'tiktok');
     if (!config?.enabled || !config.bridgeBaseUrl || !config.bridgeApiToken) return res.status(409).json({ ok: false, error: 'TikTok Bridge belum dikonfigurasi.' });
-    const response = await fetch(config.bridgeBaseUrl.replace(/\/$/, '') + '/v1/messages', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + config.bridgeApiToken, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey || crypto.randomUUID() },
-      body: JSON.stringify({ conversation_id: conversationId, text: message }),
-      signal: AbortSignal.timeout(12000)
+    const previous = tiktokSendQueues.get(tenantId) || Promise.resolve();
+    const operation = previous.catch(() => {}).then(async () => {
+      const wait = Math.max(0, 3100 - (Date.now() - (tiktokLastSentAt.get(tenantId) || 0)));
+      if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+      const response = await fetch(config.bridgeBaseUrl.replace(/\/$/, '') + '/v1/messages', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + config.bridgeApiToken, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey || crypto.randomUUID() },
+        body: JSON.stringify({ conversation_id: conversationId, text: message }),
+        signal: AbortSignal.timeout(12000)
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(String(payload.detail || payload.message || 'TikTok Bridge menolak pesan.').slice(0, 300));
+      tiktokLastSentAt.set(tenantId, Date.now());
+      return payload;
     });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) return res.status(502).json({ ok: false, error: String(payload.detail || payload.message || 'TikTok Bridge menolak pesan.').slice(0, 300) });
+    tiktokSendQueues.set(tenantId, operation.catch(() => {}));
+    await operation;
     return res.json({ ok: true, sent: true });
   } catch (error) {
     return res.status(503).json({ ok: false, error: String(error?.message || 'Pengiriman TikTok gagal.').slice(0, 300) });
