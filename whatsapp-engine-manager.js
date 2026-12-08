@@ -237,8 +237,13 @@ export function createWhatsAppEngineManager({
     return active.adapter.sendText(chatId, message);
   }
 
+  async function groupAction(chatId, action, payload = {}) {
+    if (!active || typeof active.adapter.groupAction !== 'function') throw new Error('Aksi grup tidak tersedia pada mesin WhatsApp aktif.');
+    return active.adapter.groupAction(chatId, action, payload);
+  }
+
   return {
-    register, connect, failover, disconnect, clearSession, sendText,
+    register, connect, failover, disconnect, clearSession, sendText, groupAction,
     getStatus: () => ({ ...state, attempts: [...state.attempts] })
   };
 }

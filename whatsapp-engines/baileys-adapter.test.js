@@ -300,3 +300,43 @@ test('text pairing has a longer startup window than QR while waiting for the Web
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
 
+
+
+test('Baileys group actions validate group scope and route supported moderation operations', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dafzz-wa-group-actions-'));
+  let socket;
+  const calls = [];
+  const adapter = createBaileysAdapter({
+    dataDir,
+    loadDependencies: async () => ({
+      useMultiFileAuthState: async () => ({ state: { creds: {} }, saveCreds: async () => {} }),
+      makeWASocket: () => {
+        socket = {
+          ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {},
+          groupSettingUpdate: async (...args) => calls.push(['setting', ...args]),
+          groupUpdateSubject: async (...args) => calls.push(['subject', ...args]),
+          groupUpdateDescription: async (...args) => calls.push(['description', ...args]),
+          groupParticipantsUpdate: async (...args) => calls.push(['participants', ...args]),
+          groupMetadata: async () => ({ participants: [{ id: '6281234567890@s.whatsapp.net' }] }),
+          sendMessage: async (...args) => calls.push(['send', ...args])
+        };
+        setImmediate(() => socket.ev.emit('connection.update', { qr: 'group-qr' }));
+        return socket;
+      }
+    })
+  });
+  try {
+    await adapter.start({ tenantId: 'tenant-group-actions', saveSession: async () => {} });
+    socket.ev.emit('connection.update', { connection: 'open' });
+    await waitFor(() => adapter.getStatus().connected);
+    await assert.rejects(adapter.groupAction('123@s.whatsapp.net', 'close'), /hanya diizinkan/);
+    assert.equal(await adapter.groupAction('123@g.us', 'close'), 'Grup ditutup untuk anggota.');
+    assert.deepEqual(calls.find(item => item[0] === 'setting'), ['setting', '123@g.us', 'announcement']);
+    assert.equal(await adapter.groupAction('123@g.us', 'kick', { target: '6281234567890' }), 'Anggota dikeluarkan dari grup.');
+    assert.deepEqual(calls.find(item => item[0] === 'participants'), ['participants', '123@g.us', ['6281234567890@s.whatsapp.net'], 'remove']);
+    assert.equal(await adapter.groupAction('123@g.us', 'poll', { question: 'Pilih?', options: ['A', 'B'] }), 'Polling berhasil dikirim.');
+    assert.equal(calls.filter(item => item[0] === 'send').length, 1);
+    await assert.rejects(adapter.groupAction('123@g.us', 'kick', { target: 'abc' }), /Target anggota tidak valid/);
+    await adapter.stop();
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});

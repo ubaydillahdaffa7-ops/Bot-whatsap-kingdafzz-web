@@ -95,6 +95,7 @@ async function getRuntime(tenantId) {
             messages.push({
               ...item,
               workerGroup: metadata ? {
+                botJid: String(socket.user?.id || ''),
                 subject: String(metadata.subject || '').slice(0, 200),
                 participants: (metadata.participants || []).map(member => ({
                   id: String(member.id || ''),
@@ -320,6 +321,30 @@ app.post('/internal/disconnect', requireInternal, async (req, res) => {
   await runtime.manager.disconnect('manual');
   runtime.connectionJob = { status: 'idle', startedAt: null, updatedAt: new Date().toISOString(), error: '' };
   res.json({ ok: true, ...publicStatus(runtime) });
+});
+app.post('/internal/group-action', requireInternal, async (req, res) => {
+  const tenantId = String(req.body?.tenantId || '');
+  const chatId = String(req.body?.chatId || '').trim();
+  const action = String(req.body?.action || '').toLowerCase();
+  const allowed = new Set(['close', 'open', 'settitle', 'setdesc', 'kick', 'promote', 'demote', 'tagall', 'hidetag', 'poll', 'delete', 'pinmsg', 'unpin']);
+  if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
+  if (!chatId.endsWith('@g.us') || chatId.length > 120 || !allowed.has(action)) {
+    return res.status(400).json({ ok: false, error: 'Tujuan atau aksi grup tidak valid.' });
+  }
+  const runtime = runtimes.get(tenantId);
+  if (!runtime) return res.status(409).json({ ok: false, error: 'WhatsApp belum dijalankan.' });
+  try {
+    const message = await runtime.manager.groupAction(chatId, action, {
+      target: String(req.body?.target || '').slice(0, 120),
+      text: String(req.body?.text || '').slice(0, 2000),
+      question: String(req.body?.question || '').slice(0, 255),
+      options: Array.isArray(req.body?.options) ? req.body.options.slice(0, 12) : [],
+      messageKey: req.body?.messageKey && typeof req.body.messageKey === 'object' ? req.body.messageKey : null
+    });
+    return res.json({ ok: true, message: String(message || 'Aksi grup selesai.').slice(0, 500) });
+  } catch (error) {
+    return res.status(409).json({ ok: false, error: String(error?.message || 'Aksi grup gagal.').slice(0, 300) });
+  }
 });
 app.post('/internal/send', requireInternal, async (req, res) => {
   const tenantId = String(req.body?.tenantId || '');
