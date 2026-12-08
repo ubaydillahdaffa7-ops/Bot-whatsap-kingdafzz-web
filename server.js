@@ -84,31 +84,35 @@ async function getRuntime(tenantId) {
   const runtime = { adapterStates: {}, connectionJob: { status: 'idle', startedAt: null, updatedAt: null, error: '' }, connectPromise: null };
   const common = {
     dataDir: DATA_DIR,
-    onMessages: (event, socket) => Promise.resolve().then(async () => {
-      const messages = [];
-      for (const item of event?.messages || []) {
-        const jid = String(item?.key?.remoteJid || '');
-        if (jid.endsWith('@g.us')) {
-          const metadata = await socket.groupMetadata(jid).catch(() => null);
-          const inviteCode = await socket.groupInviteCode(jid).catch(() => '');
-          messages.push({
-            ...item,
-            workerGroup: metadata ? {
-              subject: String(metadata.subject || '').slice(0, 200),
-              participants: (metadata.participants || []).map(member => ({
-                id: String(member.id || ''),
-                admin: Boolean(member.admin || member.isAdmin),
-                name: String(member.name || '').slice(0, 80)
-              })),
-              inviteLink: inviteCode ? 'https://chat.whatsapp.com/' + inviteCode : ''
-            } : null
-          });
-        } else {
-          messages.push(item);
+    onMessages: async (event, socket) => {
+      try {
+        const messages = [];
+        for (const item of event?.messages || []) {
+          const jid = String(item?.key?.remoteJid || '');
+          if (jid.endsWith('@g.us')) {
+            const metadata = await socket.groupMetadata(jid).catch(() => null);
+            const inviteCode = await socket.groupInviteCode(jid).catch(() => '');
+            messages.push({
+              ...item,
+              workerGroup: metadata ? {
+                subject: String(metadata.subject || '').slice(0, 200),
+                participants: (metadata.participants || []).map(member => ({
+                  id: String(member.id || ''),
+                  admin: Boolean(member.admin || member.isAdmin),
+                  name: String(member.name || '').slice(0, 80)
+                })),
+                inviteLink: inviteCode ? 'https://chat.whatsapp.com/' + inviteCode : ''
+              } : null
+            });
+          } else {
+            messages.push(item);
+          }
         }
+        await relayInbound(tenantId, runtime.manager?.getStatus().activeEngine || 'unknown', { ...event, messages });
+      } catch (error) {
+        console.warn('[inbound-relay]', error.message);
       }
-      return relayInbound(tenantId, runtime.manager?.getStatus().activeEngine || 'unknown', { ...event, messages });
-    }).catch(error => console.warn('[inbound-relay]', error.message))
+    }
   };
   runtime.manager = createWhatsAppEngineManager({
     tenantId,
