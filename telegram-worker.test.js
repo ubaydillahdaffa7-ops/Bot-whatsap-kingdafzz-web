@@ -26,6 +26,12 @@ test('Telegram worker stores its token encrypted, relays updates, and persists o
           rows.set(keyFor(url, body), body);
           return new Response(null, { status: 204 });
         }
+        if (method === 'DELETE') {
+          const params = new URL(url).searchParams;
+          const key = params.get('user_id').replace('eq.', '') + ':' + params.get('platform').replace('eq.', '') + ':' + params.get('session_key').replace('eq.', '');
+          rows.delete(key);
+          return new Response(null, { status: 204 });
+        }
         const params = new URL(url).searchParams;
         const user = params.get('user_id').replace('eq.', '');
         const platform = params.get('platform').replace('eq.', '');
