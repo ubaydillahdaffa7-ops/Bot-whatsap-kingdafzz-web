@@ -67,3 +67,25 @@ test('Telegram bot credentials and polling offsets use the Telegram platform nam
     assert.deepEqual(await loadSession(tenantId, 'telegram:bot-token', 'telegram'), value);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+
+test('TikTok Bridge credentials are encrypted in the TikTok platform namespace', async () => {
+  const originalFetch = globalThis.fetch;
+  let storedRow = null;
+  try {
+    globalThis.fetch = async (_url, options = {}) => {
+      if ((options.method || 'GET') === 'POST') {
+        storedRow = JSON.parse(options.body);
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify(storedRow ? [storedRow] : []), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    const config = { bridgeBaseUrl: 'https://bridge.example', bridgeApiToken: 'secret-token', webhookSecret: 'webhook-secret', enabled: true };
+    await saveSession(tenantId, 'tiktok:bridge-config', config, 'tiktok');
+    assert.equal(storedRow.platform, 'tiktok');
+    assert.equal(storedRow.session_key, 'tiktok:bridge-config');
+    assert.equal(typeof storedRow.encrypted_payload, 'string');
+    assert.equal(storedRow.encrypted_payload.includes('secret-token'), false);
+    assert.deepEqual(await loadSession(tenantId, 'tiktok:bridge-config', 'tiktok'), config);
+  } finally { globalThis.fetch = originalFetch; }
+});
