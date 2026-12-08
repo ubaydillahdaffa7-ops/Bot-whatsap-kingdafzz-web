@@ -310,6 +310,7 @@ test('Baileys group actions validate group scope and route supported moderation 
     dataDir,
     loadDependencies: async () => ({
       useMultiFileAuthState: async () => ({ state: { creds: {} }, saveCreds: async () => {} }),
+      QRCode: { toDataURL: async value => 'data:image/png;base64,' + value },
       makeWASocket: () => {
         socket = {
           ev: new EventEmitter(), ws: { readyState: 1 }, end: () => {},
