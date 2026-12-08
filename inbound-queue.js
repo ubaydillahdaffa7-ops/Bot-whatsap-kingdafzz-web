@@ -22,19 +22,18 @@ export function createInboundQueue({ listPending, savePending, deletePending, de
     const payload = { tenantId: String(tenantId), platform: String(platform), engine: String(engine || 'unknown'), event, receivedAt: now() };
     await savePending(tenantId, sessionKey, payload, platform);
     const pending = await listPending(tenantId, prefix, platform);
-    if (pending.length > maxPending) throw new Error('Antrean pesan masuk penuh; pesan disimpan dan menunggu pengiriman ulang.');
     const ordered = pending.slice().sort((a, b) => {
       const left = Date.parse(a.payload?.receivedAt || '') || 0;
       const right = Date.parse(b.payload?.receivedAt || '') || 0;
       return left - right || a.sessionKey.localeCompare(b.sessionKey);
     });
     let delivered = 0;
-    for (const record of ordered) {
+    for (const record of ordered.slice(0, maxPending)) {
       await deliver({ ...record, tenantId: String(tenantId) });
       await deletePending(tenantId, record.sessionKey, platform);
       delivered += 1;
     }
-    return { accepted: true, delivered, queued: 0 };
+    return { accepted: true, delivered, queued: Math.max(0, pending.length - delivered) };
   }
   return function enqueueAndRelay(input) {
     const lockKey = String(input.tenantId) + ':' + String(input.platform);
