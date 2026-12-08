@@ -88,7 +88,7 @@ export async function listSessions(tenantId, prefix, platform = 'whatsapp') {
     select: 'session_key,encrypted_payload,metadata,updated_at',
     user_id: 'eq.' + tenantId,
     platform: 'eq.' + platform,
-    session_key: 'like.' + String(prefix || '') + '*',
+    session_key: 'like.' + String(prefix || '') + '%',
     order: 'updated_at.asc',
     limit: '201'
   });
