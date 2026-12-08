@@ -37,7 +37,7 @@ test('Telegram worker stores its token encrypted, relays updates, and persists o
         const platform = params.get('platform').replace('eq.', '');
         const sessionFilter = params.get('session_key') || '';
         if (sessionFilter.startsWith('like.')) {
-          const prefix = sessionFilter.slice(5).split('*')[0];
+          const prefix = sessionFilter.slice(5).replace(/%$/, '');
           const matches = [...rows.entries()].filter(([key]) => key.startsWith(user + ':' + platform + ':' + prefix)).map(([, row]) => row);
           return new Response(JSON.stringify(matches), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
