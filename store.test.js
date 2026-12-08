@@ -43,3 +43,27 @@ test('encrypted WhatsApp session is serialized as text and can be read back', as
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test('Telegram bot credentials and polling offsets use the Telegram platform namespace', async () => {
+  const originalFetch = globalThis.fetch;
+  let storedRow = null;
+  try {
+    globalThis.fetch = async (url, options = {}) => {
+      const method = options.method || 'GET';
+      if (method === 'POST') {
+        storedRow = JSON.parse(options.body);
+        return new Response(null, { status: 204 });
+      }
+      assert.match(String(url), new RegExp('user_id=eq\\.' + tenantId));
+      assert.ok(String(url).includes('platform=eq.telegram'));
+      return new Response(JSON.stringify(storedRow ? [storedRow] : []), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    const value = { token: '123456:telegram-test-token' };
+    await saveSession(tenantId, 'telegram:bot-token', value, 'telegram');
+    assert.equal(storedRow.platform, 'telegram');
+    assert.equal(storedRow.session_key, 'telegram:bot-token');
+    assert.equal(typeof storedRow.encrypted_payload, 'string');
+    assert.deepEqual(await loadSession(tenantId, 'telegram:bot-token', 'telegram'), value);
+  } finally { globalThis.fetch = originalFetch; }
+});
