@@ -133,7 +133,10 @@ export function createWhatsAppEngineManager({
     }
     const request = serialize(async () => {
       const attemptGeneration = ++generation;
-      const startIndex = fromEngine ? Math.max(0, ENGINE_ORDER.indexOf(fromEngine) + 1) : 0;
+      const preferredIndex = options.preferredEngine ? ENGINE_ORDER.indexOf(options.preferredEngine) : 0;
+      const startIndex = fromEngine
+        ? Math.max(0, ENGINE_ORDER.indexOf(fromEngine) + 1)
+        : (preferredIndex >= 0 ? preferredIndex : 0);
       const attempts = [];
       publish({ status: 'trying', activeEngine: active?.id || null, lastError: '', attempts: [] });
       for (const id of ENGINE_ORDER.slice(startIndex)) {
