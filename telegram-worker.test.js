@@ -38,6 +38,7 @@ test('Telegram worker stores its token encrypted, relays updates, and persists o
         return Response.json({ ok: true, result: { url: '' } });
       }
       if (url.includes('api.telegram.org') && url.includes('/getUpdates?')) {
+        await new Promise(resolve => setTimeout(resolve, 15));
         updates += 1;
         const result = updates === 1 ? [{ update_id: 77, message: { text: 'hello' } }] : [];
         return Response.json({ ok: true, result });
