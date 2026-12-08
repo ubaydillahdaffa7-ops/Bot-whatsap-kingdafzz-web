@@ -84,7 +84,7 @@ async function getRuntime(tenantId) {
   const runtime = { adapterStates: {}, connectionJob: { status: 'idle', startedAt: null, updatedAt: null, error: '' }, connectPromise: null };
   const common = {
     dataDir: DATA_DIR,
-    onMessages: async (event, socket) => {
+    onMessages: (event, socket) => Promise.resolve().then(async () => {
       const messages = [];
       for (const item of event?.messages || []) {
         const jid = String(item?.key?.remoteJid || '');
@@ -108,8 +108,7 @@ async function getRuntime(tenantId) {
         }
       }
       return relayInbound(tenantId, runtime.manager?.getStatus().activeEngine || 'unknown', { ...event, messages });
-    }
-      .catch(error => console.warn('[inbound-relay]', error.message))
+    }).catch(error => console.warn('[inbound-relay]', error.message))
   };
   runtime.manager = createWhatsAppEngineManager({
     tenantId,
