@@ -331,7 +331,10 @@ export function createBaileysAdapter({
       return 'Pesan berhasil dihapus.';
     }
     if (value === 'pinmsg' || value === 'unpin') {
-      throw new Error('Pin dan unpin belum tersedia karena referensi pesan lengkap belum disediakan.');
+      const key = payload.messageKey;
+      if (!key || String(key.remoteJid || '') !== jid || !key.id) throw new Error('Balas pesan yang ingin dipin atau unpin.');
+      await socket.sendMessage(jid, { pin: { key, type: value === 'pinmsg' ? 1 : 0 } });
+      return value === 'pinmsg' ? 'Pesan berhasil dipin.' : 'Permintaan unpin berhasil dikirim.';
     }
     throw new Error('Aksi grup tidak didukung oleh worker.');
   }
