@@ -10,6 +10,7 @@ import { createWppConnectAdapter } from './whatsapp-engines/wppconnect-adapter.j
 import { createOpenWaAdapter } from './whatsapp-engines/open-wa-adapter.js';
 import { createBrowserEngineGuard } from './whatsapp-engines/browser-engine-guard.js';
 import { loadSession, saveSession, storageReady } from './store.js';
+import { startTelegramWorker, stopTelegramWorker, getTelegramWorkerStatus } from './telegram-worker.js';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -58,14 +59,14 @@ function publicStatus(runtime) {
     lastError: adapter.lastError || ''
   } : null };
 }
-async function relayInbound(tenantId, engine, event) {
+async function relayInbound(tenantId, engine, event, platform = 'whatsapp') {
   const target = String(process.env.WHATSAPP_MAIN_WEBHOOK_URL || '');
   const secret = String(process.env.WHATSAPP_MAIN_WEBHOOK_SECRET || '');
   if (!target || !secret) {
     console.warn('[inbound] Webhook utama belum dikonfigurasi; pesan masuk belum diteruskan.');
     return;
   }
-  const body = JSON.stringify({ platform: 'whatsapp', tenantId, engine, event, receivedAt: new Date().toISOString() });
+  const body = JSON.stringify({ platform, tenantId, engine, event, receivedAt: new Date().toISOString() });
   if (Buffer.byteLength(body) > 500000) return;
   const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
   const response = await fetch(target, {
@@ -322,6 +323,40 @@ app.post('/internal/disconnect', requireInternal, async (req, res) => {
   runtime.connectionJob = { status: 'idle', startedAt: null, updatedAt: new Date().toISOString(), error: '' };
   res.json({ ok: true, ...publicStatus(runtime) });
 });
+
+app.post('/internal/telegram/connect', requireInternal, async (req, res) => {
+  const tenantId = String(req.body?.tenantId || '');
+  const token = String(req.body?.token || '').trim();
+  if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
+  if (!/^\d{5,20}:[A-Za-z0-9_-]{20,}$/.test(token)) return res.status(400).json({ ok: false, error: 'Token Telegram tidak valid.' });
+  try {
+    const status = await startTelegramWorker(tenantId, token);
+    return res.json({ ok: true, ...status });
+  } catch (error) {
+    return res.status(409).json({ ok: false, error: String(error?.message || 'Telegram worker gagal dimulai.').slice(0, 300) });
+  }
+});
+app.post('/internal/telegram/disconnect', requireInternal, async (req, res) => {
+  const tenantId = String(req.body?.tenantId || '');
+  if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
+  try {
+    await stopTelegramWorker(tenantId);
+    return res.json({ ok: true, status: 'stopped', running: false, connected: false });
+  } catch (error) {
+    return res.status(409).json({ ok: false, error: String(error?.message || 'Telegram worker gagal dihentikan.').slice(0, 300) });
+  }
+});
+app.get('/internal/telegram/status', requireInternal, async (req, res) => {
+  const tenantId = String(req.query.tenantId || '');
+  if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
+  try {
+    const status = await getTelegramWorkerStatus(tenantId);
+    return res.json({ ok: true, ...status });
+  } catch (error) {
+    return res.status(503).json({ ok: false, error: String(error?.message || 'Status Telegram tidak tersedia.').slice(0, 300) });
+  }
+});
+
 app.post('/internal/group-action', requireInternal, async (req, res) => {
   const tenantId = String(req.body?.tenantId || '');
   const chatId = String(req.body?.chatId || '').trim();

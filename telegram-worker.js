@@ -1,0 +1,89 @@
+import crypto from 'node:crypto';
+import { loadSession, saveSession } from './store.js';
+
+const runtimes = new Map();
+const starts = new Map();
+
+async function telegramCall(token, method, body = {}, timeout = 30000) {
+  const response = await fetch('https://api.telegram.org/bot' + token + '/' + method, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeout)
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.ok !== true) throw new Error(String(payload.description || 'Telegram API HTTP ' + response.status).slice(0, 240));
+  return payload.result;
+}
+async function relay(tenantId, update) {
+  const target = String(process.env.WHATSAPP_MAIN_WEBHOOK_URL || '');
+  const secret = String(process.env.WHATSAPP_MAIN_WEBHOOK_SECRET || '');
+  if (!target || !secret) throw new Error('Webhook utama belum dikonfigurasi.');
+  const body = JSON.stringify({ platform: 'telegram', tenantId, engine: 'telegram-bot-api', event: { updates: [update] }, receivedAt: new Date().toISOString() });
+  if (Buffer.byteLength(body) > 500000) throw new Error('Update Telegram terlalu besar.');
+  const signature = crypto.createHmac('sha256', secret).update(body).digest('hex');
+  const response = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DAFZZ-Signature': signature }, body, signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw new Error('Server utama menolak update Telegram (HTTP ' + response.status + ').');
+}
+function publicStatus(runtime) {
+  return { running: Boolean(runtime?.running), connected: Boolean(runtime?.connected), username: runtime?.username || '', displayName: runtime?.displayName || '', lastError: runtime?.lastError || '', lastUpdateAt: runtime?.lastUpdateAt || null };
+}
+export async function startTelegramWorker(tenantId, token) {
+  if (starts.has(tenantId)) return starts.get(tenantId);
+  const pending = (async () => {
+    const identity = await telegramCall(token, 'getMe', {}, 10000);
+    const webhook = await telegramCall(token, 'getWebhookInfo', {}, 10000);
+    if (webhook?.url) await telegramCall(token, 'deleteWebhook', { drop_pending_updates: false }, 10000);
+    const previous = runtimes.get(tenantId);
+    if (previous?.running && previous.token === token) return publicStatus(previous);
+    if (previous) await stopTelegramWorker(tenantId);
+    await saveSession(tenantId, 'telegram:bot-token', { token }, 'telegram');
+    const offsetRecord = await loadSession(tenantId, 'telegram:update-offset', 'telegram').catch(() => null);
+    const runtime = {
+      token, username: String(identity.username || ''), displayName: [identity.first_name, identity.last_name].filter(Boolean).join(' '),
+      offset: Math.max(0, Number(offsetRecord?.offset || 0)), running: true, connected: false, lastError: '', lastUpdateAt: null, abort: null, loop: null
+    };
+    runtimes.set(tenantId, runtime);
+    runtime.loop = (async () => {
+      while (runtime.running) {
+        try {
+          runtime.abort = new AbortController();
+          const response = await fetch('https://api.telegram.org/bot' + token + '/getUpdates?' + new URLSearchParams({
+            offset: String(runtime.offset), timeout: '20', allowed_updates: JSON.stringify(['message', 'edited_message'])
+          }), { signal: runtime.abort.signal });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || payload.ok !== true) throw new Error(String(payload.description || 'Telegram polling HTTP ' + response.status).slice(0, 240));
+          runtime.connected = true; runtime.lastError = '';
+          for (const update of Array.isArray(payload.result) ? payload.result : []) {
+            if (!runtime.running) break;
+            await relay(tenantId, update);
+            runtime.offset = Number(update.update_id) + 1;
+            await saveSession(tenantId, 'telegram:update-offset', { offset: runtime.offset }, 'telegram');
+            runtime.lastUpdateAt = new Date().toISOString();
+          }
+        } catch (error) {
+          if (!runtime.running && error?.name === 'AbortError') break;
+          runtime.connected = false; runtime.lastError = String(error?.message || 'Telegram polling gagal.').slice(0, 240);
+          console.warn('[telegram-worker]', runtime.lastError);
+          await new Promise(resolve => setTimeout(resolve, 3500));
+        } finally { runtime.abort = null; }
+      }
+      runtime.running = false; runtime.connected = false;
+    })().finally(() => { if (runtimes.get(tenantId) === runtime) runtime.running = false; });
+    return publicStatus(runtime);
+  })().finally(() => starts.delete(tenantId));
+  starts.set(tenantId, pending);
+  return pending;
+}
+export async function stopTelegramWorker(tenantId) {
+  const runtime = runtimes.get(tenantId);
+  if (!runtime) return;
+  runtime.running = false; runtime.abort?.abort();
+  if (runtime.loop) await Promise.race([runtime.loop.catch(() => {}), new Promise(resolve => setTimeout(resolve, 1500))]);
+  runtimes.delete(tenantId);
+}
+export async function getTelegramWorkerStatus(tenantId) {
+  const runtime = runtimes.get(tenantId);
+  if (runtime) return publicStatus(runtime);
+  const saved = await loadSession(tenantId, 'telegram:bot-token', 'telegram');
+  if (saved?.token) return startTelegramWorker(tenantId, saved.token);
+  return publicStatus(null);
+}

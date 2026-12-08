@@ -44,11 +44,11 @@ async function request(path, options = {}) {
   if (response.status === 204) return null;
   return response.json().catch(() => null);
 }
-export async function loadSession(tenantId, sessionKey) {
+export async function loadSession(tenantId, sessionKey, platform = 'whatsapp') {
   const q = new URLSearchParams({
     select: 'encrypted_payload,metadata',
     user_id: 'eq.' + tenantId,
-    platform: 'eq.whatsapp',
+    platform: 'eq.' + platform,
     session_key: 'eq.' + sessionKey,
     limit: '1'
   });
@@ -56,12 +56,12 @@ export async function loadSession(tenantId, sessionKey) {
   if (!rows?.[0]?.encrypted_payload) return null;
   return decrypt(rows[0].encrypted_payload);
 }
-export async function saveSession(tenantId, sessionKey, payload) {
+export async function saveSession(tenantId, sessionKey, payload, platform = 'whatsapp') {
   const q = new URLSearchParams({ on_conflict: 'user_id,platform,session_key' });
   if (payload == null) {
     const del = new URLSearchParams({
       user_id: 'eq.' + tenantId,
-      platform: 'eq.whatsapp',
+      platform: 'eq.' + platform,
       session_key: 'eq.' + sessionKey
     });
     await request('/rest/v1/dafzz_platform_sessions?' + del.toString(), {
@@ -75,7 +75,7 @@ export async function saveSession(tenantId, sessionKey, payload) {
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify({
       user_id: tenantId,
-      platform: 'whatsapp',
+      platform,
       session_key: sessionKey,
       encrypted_payload: JSON.stringify(encrypt(payload)),
       metadata: { engine: sessionKey.split(':')[1], storage: 'encrypted-supabase' },
