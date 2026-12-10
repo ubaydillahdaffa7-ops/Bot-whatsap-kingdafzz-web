@@ -19,7 +19,7 @@ export function persist() {
   const snapshot = { ...context.db };
   delete snapshot.settings;
   const previous = context.persistQueue || Promise.resolve();
-  const next = previous.catch(() => {}).then(() => saveSession(context.userId, 'bot:runtime-state', snapshot, 'bot'));
+  const next = previous.catch(() => {}).then(() => saveSession(context.userId, 'bot:runtime-state', snapshot, 'whatsapp'));
   context.persistQueue = next;
   return next;
 }
