@@ -71,6 +71,9 @@ export async function dispatchBotEvent(record, adapters = {}) {
         const rawText = String(message.text || message.caption || '').trim();
         const sender = message.from;
         const send = async (_chat, reply) => adapters.sendTelegram(token, chatId, reply);
+        if (typeof adapters.sendTelegramAudio === 'function') {
+          send.sendAudio = (_chat, audio, caption, fileName) => adapters.sendTelegramAudio(token, chatId, audio, caption, fileName);
+        }
         if (message.chat.type !== 'private' && rawText.startsWith('.')) {
           const handled = await handleGroupMessage({
             platform: 'telegram', chatId, text: rawText, senderId: String(sender.id),
