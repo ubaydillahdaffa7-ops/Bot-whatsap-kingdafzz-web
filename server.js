@@ -178,6 +178,9 @@ async function getRuntime(tenantId) {
     deleteSession: (id, key) => saveSession(id, key, null),
     onStateChange: state => {
       runtime.state = state;
+      if (state.status === 'connected') {
+        inboundQueue.drain(tenantId, 'whatsapp').catch(error => console.warn('[inbound-recovery]', String(error?.message || error).slice(0, 180)));
+      }
       const now = new Date().toISOString();
       if (state.status === 'connected') {
         runtime.connectionJob = { ...runtime.connectionJob, status: 'connected', updatedAt: now, error: '' };
@@ -394,6 +397,7 @@ app.post('/internal/tiktok/config', requireInternal, async (req, res) => {
     return res.json({ ok: true, configured: false });
   }
   await saveSession(tenantId, 'tiktok:bridge-config', { bridgeBaseUrl, bridgeApiToken, webhookSecret, enabled }, 'tiktok');
+  inboundQueue.drain(tenantId, 'tiktok').catch(error => console.warn('[tiktok-inbound-recovery]', String(error?.message || error).slice(0, 180)));
   return res.json({ ok: true, configured: true, enabled });
 });
 app.post('/internal/tiktok/send', requireInternal, async (req, res) => {
