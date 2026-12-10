@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { loadSession, saveSession, listSessions } from './store.js';
 import { createInboundQueue } from './inbound-queue.js';
+import { dispatchBotEvent } from './bot-engine.js';
 
 const runtimes = new Map();
 const starts = new Map();
@@ -19,6 +20,21 @@ const inboundQueue = createInboundQueue({
   savePending: (tenantId, key, payload, platform) => saveSession(tenantId, key, payload, platform),
   deletePending: (tenantId, key, platform) => saveSession(tenantId, key, null, platform),
   deliver: async record => {
+    if (process.env.BOT_ENGINE_LOCAL_ENABLED === 'true') {
+      return dispatchBotEvent(record, {
+        sendTelegram: (token, chatId, text) => telegramCall(token, 'sendMessage', { chat_id: chatId, text }, 12000),
+        sendTelegramAudio: async (token, chatId, audio, caption, fileName) => {
+          const form = new FormData();
+          form.append('chat_id', String(chatId));
+          form.append('caption', String(caption || '').slice(0, 900));
+          form.append('audio', new Blob([audio], { type: 'audio/mpeg' }), String(fileName || 'dafzz-tts.mp3'));
+          const response = await fetch('https://api.telegram.org/bot' + token + '/sendAudio', { method: 'POST', body: form, signal: AbortSignal.timeout(20000) });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || payload.ok !== true) throw new Error(String(payload.description || 'Telegram gagal mengirim audio.'));
+          return payload.result;
+        }
+      });
+    }
     const target = String(process.env.WHATSAPP_MAIN_WEBHOOK_URL || '');
     const secret = String(process.env.WHATSAPP_MAIN_WEBHOOK_SECRET || '');
     if (!target || !secret) throw new Error('Webhook utama belum dikonfigurasi.');
