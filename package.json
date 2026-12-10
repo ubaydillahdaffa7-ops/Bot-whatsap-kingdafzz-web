@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check store.js && node --check inbound-queue.js && node --check telegram-worker.js && node --check whatsapp-engine-manager.js && node --check whatsapp-engines/baileys-adapter.js && node --check whatsapp-engines/whatsapp-webjs-adapter.js && node --check whatsapp-engines/wppconnect-adapter.js && node --check whatsapp-engines/open-wa-adapter.js",
+    "check": "node --check server.js && node --check store.js && node --check inbound-queue.js && node --check telegram-worker.js && node --check whatsapp-engine-manager.js && node --check bot-engine.js && node --check bot-runtime-context.js && node --check bot-runtime-store.js && node --check bot.js && node --check bot-commands.js && node --check extra-commands.js && node --check ai.js && node --check group-manager.js && node --check whatsapp-engines/baileys-adapter.js && node --check whatsapp-engines/whatsapp-webjs-adapter.js && node --check whatsapp-engines/wppconnect-adapter.js && node --check whatsapp-engines/open-wa-adapter.js",
     "test": "node --test"
   },
   "dependencies": {
