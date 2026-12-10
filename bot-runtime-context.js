@@ -19,7 +19,7 @@ export async function createBotRuntimeContext(tenantId) {
   }
   const [config, saved] = await Promise.all([
     loadUserConfig(id),
-    loadSession(id, 'bot:runtime-state', 'bot').catch(() => null)
+    loadSession(id, 'bot:runtime-state', 'whatsapp').catch(() => null)
   ]);
   const runtime = { ...structuredClone(DEFAULT_RUNTIME), ...(saved || {}) };
   runtime.stats = { ...DEFAULT_RUNTIME.stats, ...(saved?.stats || {}), byPlatform: { ...DEFAULT_RUNTIME.stats.byPlatform, ...(saved?.stats?.byPlatform || {}) } };
