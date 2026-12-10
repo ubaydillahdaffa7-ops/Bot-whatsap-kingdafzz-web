@@ -3,6 +3,15 @@ import { handleGroupMessage } from './group-manager.js';
 import { createBotRuntimeContext, runWithBotRuntimeContext } from './bot-runtime-context.js';
 import { loadSession } from './store.js';
 
+const tenantLocks = new Map();
+function withTenantLock(tenantId, callback) {
+  const key = String(tenantId || '');
+  const previous = tenantLocks.get(key) || Promise.resolve();
+  const current = previous.catch(() => {}).then(callback);
+  tenantLocks.set(key, current);
+  return current.finally(() => { if (tenantLocks.get(key) === current) tenantLocks.delete(key); });
+}
+
 function textOf(message = {}) {
   const value = message.conversation
     || message.extendedTextMessage?.text
@@ -20,8 +29,10 @@ function whatsappSameId(a,b) {
 }
 export async function dispatchBotEvent(record, adapters = {}) {
   const { tenantId, platform, event } = record.payload || {};
-  const context = await createBotRuntimeContext(tenantId || record.tenantId);
-  return runWithBotRuntimeContext(context, async () => {
+  const scopedTenantId = tenantId || record.tenantId;
+  return withTenantLock(scopedTenantId, async () => {
+    const context = await createBotRuntimeContext(scopedTenantId);
+    return runWithBotRuntimeContext(context, async () => {
     if (platform === 'tiktok') {
       return handleTikTokEvent(event || {});
     }
@@ -98,9 +109,11 @@ export async function dispatchBotEvent(record, adapters = {}) {
 
 
 export async function runBotCommandTest(tenantId, platform, rawText, mode = 'simulation') {
-  const context = await createBotRuntimeContext(tenantId);
-  return runWithBotRuntimeContext(context, async () => ({
-    result: await testBotCommand(platform, rawText, mode),
-    stats: getCommandStats(platform)
-  }));
+  return withTenantLock(tenantId, async () => {
+    const context = await createBotRuntimeContext(tenantId);
+    return runWithBotRuntimeContext(context, async () => ({
+      result: await testBotCommand(platform, rawText, mode),
+      stats: getCommandStats(platform)
+    }));
+  });
 }
