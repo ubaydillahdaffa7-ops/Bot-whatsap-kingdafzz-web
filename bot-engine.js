@@ -86,10 +86,22 @@ export async function dispatchBotEvent(record, adapters = {}) {
           send.sendAudio = (_chat, audio, caption, fileName) => adapters.sendTelegramAudio(token, chatId, audio, caption, fileName);
         }
         if (message.chat.type !== 'private' && rawText.startsWith('.')) {
+          let admins = [], botIdentity = null, memberCount = null, inviteLink = '';
+          try {
+            [admins, botIdentity, memberCount] = await Promise.all([
+              adapters.telegramGetChatAdministrators?.(token, chatId).catch(() => []) || [],
+              adapters.telegramGetMe?.(token).catch(() => null) || null,
+              adapters.telegramGetChatMemberCount?.(token, chatId).catch(() => null) || null
+            ]);
+            inviteLink = await adapters.telegramGetChat?.(token, chatId).then(chat => chat?.invite_link || '').catch(() => '');
+          } catch {}
+          const isAdmin = admins.some(item => String(item?.user?.id || '') === String(sender.id));
+          const isBotAdmin = Boolean(botIdentity && admins.some(item => String(item?.user?.id || '') === String(botIdentity.id)));
           const handled = await handleGroupMessage({
             platform: 'telegram', chatId, text: rawText, senderId: String(sender.id),
             senderName: [sender.first_name, sender.last_name].filter(Boolean).join(' '),
-            isAdmin: false, isBotAdmin: false, memberCount: null, admins: [],
+            isAdmin, isBotAdmin, memberCount, admins: admins.map(item => item?.user?.username || item?.user?.id).filter(Boolean),
+            inviteLink, replyTo: String(message.reply_to_message?.from?.id || ''),
             send, action: adapters.telegramAction ? (name,data)=>adapters.telegramAction(token,chatId,name,data,message) : null
           });
           if (handled) { processed++; continue; }
