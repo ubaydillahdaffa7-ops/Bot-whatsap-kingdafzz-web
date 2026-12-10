@@ -540,6 +540,17 @@ app.post('/internal/bot/session/update', requireInternal, async (req, res) => {
     if (typeof patch.state === 'string' && ['waiting-for-browser-result', 'result-ready'].includes(patch.state)) session.state = patch.state;
     if (Number.isFinite(Number(patch.lastResultAt))) session.lastResultAt = Number(patch.lastResultAt);
     if (typeof patch.lastDownloadToken === 'string' && patch.lastDownloadToken.length <= 500) session.lastDownloadToken = patch.lastDownloadToken;
+    if (patch.outputSaved === true) {
+      state.stats ||= {};
+      state.stats.outputs = (Number(state.stats.outputs) || 0) + 1;
+      state.logs ||= [];
+      state.logs.unshift({
+        id: crypto.randomUUID(), type: 'result_saved',
+        message: 'Hasil tool ' + String(patch.toolSlug || session.toolSlug || 'tool').slice(0, 80) + ' disimpan',
+        at: new Date().toISOString()
+      });
+      state.logs = state.logs.slice(0, 120);
+    }
     await saveSession(tenantId, 'bot:runtime-state', state, 'whatsapp');
     return res.json({ ok: true });
   } catch (error) {
