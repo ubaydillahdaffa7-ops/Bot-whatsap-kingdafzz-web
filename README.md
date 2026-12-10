@@ -1,8 +1,14 @@
 # Bot-whatsap-kingdafzz-web
 
-Dedicated WhatsApp engine host for the DAFZZ bot platform.
+Dedicated multi-platform worker host for the DAFZZ bot platform.
 
 ## Current implementation
+
+- The Server 1 command-engine modules have been staged here: `bot.js`, `bot-commands.js`, `extra-commands.js`, `ai.js`, `group-manager.js`, and `tools.json`.
+- `bot-runtime-context.js` and `bot-runtime-store.js` load encrypted tenant configuration and persist isolated bot runtime state in Supabase.
+- `bot-engine.js` dispatches WhatsApp, Telegram, and TikTok events to the moved command handlers.
+- Server 1 has gated proxy endpoints for command testing and remote tool-session status. These remain disabled until integration tests pass.
+- Local processing is controlled by `BOT_ENGINE_LOCAL_ENABLED=false`; Server 1 proxy mode is controlled by `BOT_ENGINE_REMOTE_ENABLED=false`.
 
 - Isolated engine manager with serialized connect/disconnect and automatic failover lifecycle.
 - Baileys adapter enabled by default.
@@ -43,6 +49,6 @@ Authorization: Bearer <WHATSAPP_WORKER_SECRET>
 
 ## Important deployment boundary
 
-This worker is a separate engine host, not yet a complete replacement for the main DAFZZ bot. The main server still needs a signed inbound webhook receiver and a server-to-server client for these routes before bot commands and dashboard controls can be routed through this worker. Do not enable browser engines on a 512 MB Free instance. Browser-based engines need a suitable runtime with Chromium and durable session storage; do not enable them until hosting capacity and real pairing tests pass.
+The command-engine code is now staged on the migration branch, but it is not active by default. Keep both `BOT_ENGINE_LOCAL_ENABLED` and `BOT_ENGINE_REMOTE_ENABLED` false until CI and end-to-end tenant-isolation, message, tool-session, and recovery tests pass. Do not disable Server 1's legacy handlers until cutover is explicitly approved. Do not enable browser engines on a 512 MB Free instance.
 
 The main bot service and its existing Baileys connection must not be removed as part of this staged rollout.
