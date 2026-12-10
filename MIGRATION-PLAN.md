@@ -83,3 +83,10 @@ Not yet complete:
 - The moved engine's runtime persistence and queue recovery need tests, especially after a Render restart.
 - CI will run on the updated branch; no manual integration tests have been run in this migration step.
 - No Render environment variables, Supabase schema/data, production branch, or deployment were changed.
+
+
+Additional implementation updates:
+- Added explicit queue-drain recovery so pending WhatsApp events are drained after the WA engine reconnects, Telegram events after polling restarts, and TikTok events after worker config is refreshed.
+- Added Telegram group metadata lookup and Bot API moderation adapters for the group commands already represented in the command catalogue.
+- Added worker metrics endpoint and Server 1 dashboard proxy so counters/logs can come from the worker after cutover.
+- Server 1 latest CI for its current migration head passed. Server 2 CI is running on the newest worker commit; the previous corrected worker commit passed CI.
