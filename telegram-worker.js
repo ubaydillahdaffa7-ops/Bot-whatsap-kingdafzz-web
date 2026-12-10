@@ -119,6 +119,7 @@ export async function startTelegramWorker(tenantId, token) {
       offset: Math.max(0, Number(offsetRecord?.offset || 0)), running: true, connected: false, lastError: '', lastUpdateAt: null, abort: null, loop: null
     };
     runtimes.set(tenantId, runtime);
+    inboundQueue.drain(tenantId, 'telegram').catch(error => console.warn('[telegram-inbound-recovery]', String(error?.message || error).slice(0, 180)));
     runtime.loop = (async () => {
       while (runtime.running) {
         try {
