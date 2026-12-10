@@ -1,4 +1,4 @@
-import { handleExternalMessage, handleTikTokEvent } from './bot.js';
+import { handleExternalMessage, handleTikTokEvent, testBotCommand, getCommandStats } from './bot.js';
 import { handleGroupMessage } from './group-manager.js';
 import { createBotRuntimeContext, runWithBotRuntimeContext } from './bot-runtime-context.js';
 import { loadSession } from './store.js';
@@ -94,4 +94,13 @@ export async function dispatchBotEvent(record, adapters = {}) {
     }
     throw new Error('Platform bot tidak dikenal.');
   });
+}
+
+
+export async function runBotCommandTest(tenantId, platform, rawText, mode = 'simulation') {
+  const context = await createBotRuntimeContext(tenantId);
+  return runWithBotRuntimeContext(context, async () => ({
+    result: await testBotCommand(platform, rawText, mode),
+    stats: getCommandStats(platform)
+  }));
 }
