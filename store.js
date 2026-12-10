@@ -103,3 +103,13 @@ export async function listSessions(tenantId, prefix, platform = 'whatsapp') {
 export function storageReady() {
   return Boolean(SUPABASE_URL && SERVICE_KEY && /^[a-f0-9]{64}$/i.test(ENCRYPTION_KEY));
 }
+
+
+// Load the encrypted per-tenant application config written by Server 1.
+// The service-role key is server-only; every read is scoped to one user_id.
+export async function loadUserConfig(tenantId) {
+  const q = new URLSearchParams({ select: 'general_config', user_id: 'eq.' + String(tenantId), limit: '1' });
+  const rows = await request('/rest/v1/dafzz_user_configs?' + q.toString());
+  if (!rows?.[0]?.general_config) return null;
+  return decrypt(rows[0].general_config);
+}
