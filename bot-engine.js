@@ -116,6 +116,7 @@ export async function dispatchBotEvent(record, adapters = {}) {
       return { ok: true, processed };
     }
     throw new Error('Platform bot tidak dikenal.');
+    });
   });
 }
 
