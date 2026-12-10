@@ -502,6 +502,66 @@ app.post('/internal/send', requireInternal, async (req, res) => {
   }
 });
 
+
+app.get('/internal/bot/session', requireInternal, async (req, res) => {
+  const tenantId = String(req.query.tenantId || '');
+  const token = String(req.query.token || '');
+  if (!validTenant(tenantId) || !token.startsWith(tenantId + '.') || token.length > 220) {
+    return res.status(400).json({ ok: false, error: 'Sesi bot tidak valid.' });
+  }
+  try {
+    const state = await loadSession(tenantId, 'bot:runtime-state', 'whatsapp');
+    const session = state?.sessions?.[token];
+    if (!session || Number(session.expiresAt || 0) <= Date.now()) {
+      return res.status(404).json({ ok: false, error: 'Sesi tool tidak ditemukan atau kedaluwarsa.' });
+    }
+    return res.json({ ok: true, session: {
+      token: session.token, platform: session.platform, senderId: session.senderId,
+      conversationId: session.conversationId, toolSlug: session.toolSlug,
+      createdAt: session.createdAt, expiresAt: session.expiresAt,
+      state: session.state, lastResultAt: session.lastResultAt || null
+    } });
+  } catch (error) {
+    return res.status(503).json({ ok: false, error: 'Sesi tool worker tidak dapat dibaca.' });
+  }
+});
+app.post('/internal/bot/session/update', requireInternal, async (req, res) => {
+  const tenantId = String(req.body?.tenantId || '');
+  const token = String(req.body?.token || '');
+  if (!validTenant(tenantId) || !token.startsWith(tenantId + '.') || token.length > 220) {
+    return res.status(400).json({ ok: false, error: 'Sesi bot tidak valid.' });
+  }
+  try {
+    const state = await loadSession(tenantId, 'bot:runtime-state', 'whatsapp') || {};
+    state.sessions ||= {};
+    const session = state.sessions[token];
+    if (!session || Number(session.expiresAt || 0) <= Date.now()) return res.status(404).json({ ok: false, error: 'Sesi tool tidak ditemukan atau kedaluwarsa.' });
+    const patch = req.body?.patch && typeof req.body.patch === 'object' ? req.body.patch : {};
+    if (typeof patch.state === 'string' && ['waiting-for-browser-result', 'result-ready'].includes(patch.state)) session.state = patch.state;
+    if (Number.isFinite(Number(patch.lastResultAt))) session.lastResultAt = Number(patch.lastResultAt);
+    if (typeof patch.lastDownloadToken === 'string' && patch.lastDownloadToken.length <= 500) session.lastDownloadToken = patch.lastDownloadToken;
+    await saveSession(tenantId, 'bot:runtime-state', state, 'whatsapp');
+    return res.json({ ok: true });
+  } catch (error) {
+    return res.status(503).json({ ok: false, error: 'Status sesi tool tidak dapat diperbarui.' });
+  }
+});
+app.post('/internal/bot/test', requireInternal, async (req, res) => {
+  const tenantId = String(req.body?.tenantId || '');
+  const platform = String(req.body?.platform || '').toLowerCase();
+  const command = String(req.body?.command || '').trim();
+  const mode = String(req.body?.mode || 'simulation').toLowerCase() === 'live' ? 'live' : 'simulation';
+  if (!validTenant(tenantId) || !['tiktok', 'whatsapp', 'telegram'].includes(platform) || !command || command.length > 3500) {
+    return res.status(400).json({ ok: false, error: 'Permintaan command tester tidak valid.' });
+  }
+  try {
+    const { result, stats } = await runBotCommandTest(tenantId, platform, command, mode);
+    return res.json({ ...result, stats });
+  } catch (error) {
+    return res.status(503).json({ ok: false, error: 'Command tester worker tidak tersedia.' });
+  }
+});
+
 app.use((error, _req, res, _next) => {
   console.error('[http]', error?.message || error);
   res.status(400).json({ ok: false, error: 'Permintaan tidak dapat diproses.' });
