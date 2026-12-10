@@ -32,6 +32,57 @@ const inboundQueue = createInboundQueue({
           const payload = await response.json().catch(() => ({}));
           if (!response.ok || payload.ok !== true) throw new Error(String(payload.description || 'Telegram gagal mengirim audio.'));
           return payload.result;
+        },
+        telegramGetMe: (token) => telegramCall(token, 'getMe', {}, 10000),
+        telegramGetChatAdministrators: (token, chatId) => telegramCall(token, 'getChatAdministrators', { chat_id: chatId }, 10000),
+        telegramGetChatMemberCount: (token, chatId) => telegramCall(token, 'getChatMemberCount', { chat_id: chatId }, 10000),
+        telegramGetChat: (token, chatId) => telegramCall(token, 'getChat', { chat_id: chatId }, 10000),
+        telegramAction: async (token, chatId, action, data = {}, message = {}) => {
+          const target = Number(data.target || 0);
+          const replyMessageId = Number(message.reply_to_message?.message_id || 0);
+          const permissions = allow => ({
+            can_send_messages: allow, can_send_audios: allow, can_send_documents: allow,
+            can_send_photos: allow, can_send_videos: allow, can_send_video_notes: allow,
+            can_send_voice_notes: allow, can_send_polls: allow, can_send_other_messages: allow,
+            can_add_web_page_previews: allow
+          });
+          if (action === 'close' || action === 'open') {
+            await telegramCall(token, 'setChatPermissions', { chat_id: chatId, permissions: permissions(action === 'open'), use_independent_chat_permissions: true });
+            return action === 'close' ? 'Grup dibatasi untuk anggota.' : 'Izin kirim pesan grup dibuka.';
+          }
+          if (action === 'kick' && target) {
+            await telegramCall(token, 'banChatMember', { chat_id: chatId, user_id: target });
+            return 'Anggota dikeluarkan dari grup.';
+          }
+          if (action === 'mute' && target) {
+            await telegramCall(token, 'restrictChatMember', { chat_id: chatId, user_id: target, permissions: permissions(false), use_independent_chat_permissions: true });
+            return 'Anggota dibisukan.';
+          }
+          if (action === 'unmute' && target) {
+            await telegramCall(token, 'restrictChatMember', { chat_id: chatId, user_id: target, permissions: permissions(true), use_independent_chat_permissions: true });
+            return 'Pembatasan anggota dibuka.';
+          }
+          if (action === 'promote' && target) {
+            await telegramCall(token, 'promoteChatMember', { chat_id: chatId, user_id: target, can_delete_messages: true, can_restrict_members: true, can_invite_users: true, can_pin_messages: true });
+            return 'Anggota dipromosikan menjadi admin.';
+          }
+          if (action === 'demote' && target) {
+            await telegramCall(token, 'promoteChatMember', { chat_id: chatId, user_id: target, can_change_info: false, can_post_messages: false, can_edit_messages: false, can_delete_messages: false, can_invite_users: false, can_restrict_members: false, can_pin_messages: false, can_promote_members: false, can_manage_video_chats: false, can_manage_topics: false });
+            return 'Hak admin anggota dicabut.';
+          }
+          if (action === 'pinmsg' && replyMessageId) {
+            await telegramCall(token, 'pinChatMessage', { chat_id: chatId, message_id: replyMessageId });
+            return 'Pesan berhasil dipin.';
+          }
+          if (action === 'unpin') {
+            await telegramCall(token, 'unpinChatMessage', { chat_id: chatId, ...(replyMessageId ? { message_id: replyMessageId } : {}) });
+            return 'Permintaan unpin berhasil.';
+          }
+          if (action === 'poll') {
+            await telegramCall(token, 'sendPoll', { chat_id: chatId, question: data.question, options: data.options });
+            return 'Polling berhasil dikirim.';
+          }
+          throw new Error('Aksi grup Telegram tidak didukung.');
         }
       });
     }
