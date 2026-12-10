@@ -11,6 +11,7 @@ import { createOpenWaAdapter } from './whatsapp-engines/open-wa-adapter.js';
 import { createBrowserEngineGuard } from './whatsapp-engines/browser-engine-guard.js';
 import { loadSession, saveSession, listSessions, storageReady } from './store.js';
 import { createInboundQueue } from './inbound-queue.js';
+import { dispatchBotEvent } from './bot-engine.js';
 import { startTelegramWorker, stopTelegramWorker, getTelegramWorkerStatus } from './telegram-worker.js';
 
 const app = express();
@@ -97,6 +98,23 @@ const inboundQueue = createInboundQueue({
   savePending: (tenantId, key, payload, platform) => saveSession(tenantId, key, payload, platform),
   deletePending: (tenantId, key, platform) => saveSession(tenantId, key, null, platform),
   deliver: async record => {
+    if (process.env.BOT_ENGINE_LOCAL_ENABLED === 'true') {
+      const platform = record.payload?.platform;
+      if (platform === 'whatsapp') {
+        const runtime = await getRuntime(record.tenantId);
+        return dispatchBotEvent(record, {
+          sendWhatsApp: (chatId, message) => runtime.manager.sendText(chatId, message),
+          whatsappAction: async (chatId, action, data = {}, item) => {
+            const quoted = item?.message?.extendedTextMessage?.contextInfo;
+            const messageKey = quoted?.stanzaId
+              ? { remoteJid: chatId, id: String(quoted.stanzaId), participant: String(quoted.participant || ''), fromMe: false }
+              : item?.key;
+            return runtime.manager.groupAction(chatId, action, { ...data, messageKey });
+          }
+        });
+      }
+      return dispatchBotEvent(record);
+    }
     const target = String(process.env.WHATSAPP_MAIN_WEBHOOK_URL || '');
     const secret = String(process.env.WHATSAPP_MAIN_WEBHOOK_SECRET || '');
     if (!target || !secret) throw new Error('Webhook utama belum dikonfigurasi.');
