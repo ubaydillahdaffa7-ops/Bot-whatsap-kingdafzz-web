@@ -15,12 +15,14 @@ export function createInboundQueue({ listPending, savePending, deletePending, de
     throw new TypeError('Adapter antrean pesan masuk tidak lengkap.');
   }
   const locks = new Map();
-  async function run(input) {
-    const { tenantId, platform, engine, event } = input;
+  function withLock(lockKey, callback) {
+    const previous = locks.get(lockKey) || Promise.resolve();
+    const current = previous.catch(() => {}).then(callback);
+    locks.set(lockKey, current);
+    return current.finally(() => { if (locks.get(lockKey) === current) locks.delete(lockKey); });
+  }
+  async function drainPending(tenantId, platform) {
     const prefix = 'inbound:' + String(platform) + ':';
-    const sessionKey = prefix + stableEventId(event);
-    const payload = { tenantId: String(tenantId), platform: String(platform), engine: String(engine || 'unknown'), event, receivedAt: now() };
-    await savePending(tenantId, sessionKey, payload, platform);
     const pending = await listPending(tenantId, prefix, platform);
     const ordered = pending.slice().sort((a, b) => {
       const left = Date.parse(a.payload?.receivedAt || '') || 0;
@@ -35,11 +37,19 @@ export function createInboundQueue({ listPending, savePending, deletePending, de
     }
     return { accepted: true, delivered, queued: Math.max(0, pending.length - delivered) };
   }
-  return function enqueueAndRelay(input) {
+  function enqueueAndRelay(input) {
     const lockKey = String(input.tenantId) + ':' + String(input.platform);
-    const previous = locks.get(lockKey) || Promise.resolve();
-    const current = previous.catch(() => {}).then(() => run(input));
-    locks.set(lockKey, current);
-    return current.finally(() => { if (locks.get(lockKey) === current) locks.delete(lockKey); });
-  };
+    return withLock(lockKey, async () => {
+      const prefix = 'inbound:' + String(input.platform) + ':';
+      const sessionKey = prefix + stableEventId(input.event);
+      const payload = {
+        tenantId: String(input.tenantId), platform: String(input.platform),
+        engine: String(input.engine || 'unknown'), event: input.event, receivedAt: now()
+      };
+      await savePending(input.tenantId, sessionKey, payload, input.platform);
+      return drainPending(input.tenantId, input.platform);
+    });
+  }
+  enqueueAndRelay.drain = (tenantId, platform) => withLock(String(tenantId) + ':' + String(platform), () => drainPending(tenantId, platform));
+  return enqueueAndRelay;
 }
