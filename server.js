@@ -546,6 +546,24 @@ app.post('/internal/bot/session/update', requireInternal, async (req, res) => {
     return res.status(503).json({ ok: false, error: 'Status sesi tool tidak dapat diperbarui.' });
   }
 });
+
+app.get('/internal/bot/stats', requireInternal, async (req, res) => {
+  const tenantId = String(req.query.tenantId || '');
+  if (!validTenant(tenantId)) return res.status(400).json({ ok: false, error: 'tenantId tidak valid.' });
+  try {
+    const state = await loadSession(tenantId, 'bot:runtime-state', 'whatsapp') || {};
+    const sessions = Object.values(state.sessions || {}).filter(item => Number(item?.expiresAt || 0) > Date.now());
+    return res.json({
+      ok: true,
+      stats: state.stats || {},
+      logs: Array.isArray(state.logs) ? state.logs.slice(0, 30) : [],
+      activeSessions: sessions.length
+    });
+  } catch {
+    return res.status(503).json({ ok: false, error: 'Statistik bot worker belum tersedia.' });
+  }
+});
+
 app.post('/internal/bot/test', requireInternal, async (req, res) => {
   const tenantId = String(req.body?.tenantId || '');
   const platform = String(req.body?.platform || '').toLowerCase();
