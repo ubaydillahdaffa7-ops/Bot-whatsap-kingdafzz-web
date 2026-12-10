@@ -1,6 +1,6 @@
 # DAFZZ BOT — Full Bot Engine Migration
 
-Status: planning branch only. Production code and Render services are unchanged.
+Status: implementation staged on `migration/full-bot-engine`; production branches, Render environment and deployments remain unchanged.
 
 ## Target architecture
 
@@ -61,3 +61,25 @@ Use server-side service credentials only. Encrypt platform credentials/session b
 - Do not delete or disable Server 1's existing connectors during migration.
 - Render Free sleep/restart behavior is not solved by database persistence alone. Uptime monitoring is not a guarantee of continuous runtime or delivery.
 - No migration is complete until a real authorized test verifies that pairing results and platform status return to Server 1 and that inbound/outbound events are recorded correctly.
+
+
+## Implementation progress — 2026-12-10
+
+Completed on Server 2 migration branch:
+- Copied the command engine and its dependencies: `bot.js`, `bot-commands.js`, `extra-commands.js`, `ai.js`, `group-manager.js`, and `tools.json`.
+- Replaced direct Server 1 store/tenant-context imports with a tenant-scoped worker runtime context.
+- Added encrypted loading of `dafzz_user_configs.general_config` using the existing AES-GCM key and service-role access, with every lookup constrained by `user_id`.
+- Persisted command runtime state in `dafzz_platform_sessions` under the allowed `whatsapp` platform namespace and key `bot:runtime-state`; no schema changes were made.
+- Added local event dispatch for WhatsApp, Telegram and TikTok behind `BOT_ENGINE_LOCAL_ENABLED=false`.
+- Added authenticated worker endpoints for command testing and remote tool-session reads/updates.
+- Added Server 1 proxy support for command testing and tool sessions behind `BOT_ENGINE_REMOTE_ENABLED=false`.
+- Added a per-tenant in-process lock to prevent concurrent platform events from overwriting each other's bot runtime state.
+
+Not yet complete:
+- Both feature flags remain false; no production traffic has switched.
+- Telegram group admin/action metadata still needs to be matched to the existing Server 1 behavior.
+- Dashboard activity/statistics synchronization needs a worker-to-dashboard read path.
+- Tool-session upload/result round-trip and outbound result notifications need end-to-end verification.
+- The moved engine's runtime persistence and queue recovery need tests, especially after a Render restart.
+- CI will run on the updated branch; no manual integration tests have been run in this migration step.
+- No Render environment variables, Supabase schema/data, production branch, or deployment were changed.
