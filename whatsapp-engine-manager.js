@@ -133,7 +133,10 @@ export function createWhatsAppEngineManager({
     }
     const request = serialize(async () => {
       const attemptGeneration = ++generation;
-      const startIndex = fromEngine ? Math.max(0, ENGINE_ORDER.indexOf(fromEngine) + 1) : 0;
+      const preferredIndex = options.preferredEngine ? ENGINE_ORDER.indexOf(options.preferredEngine) : 0;
+      const startIndex = fromEngine
+        ? Math.max(0, ENGINE_ORDER.indexOf(fromEngine) + 1)
+        : (preferredIndex >= 0 ? preferredIndex : 0);
       const attempts = [];
       publish({ status: 'trying', activeEngine: active?.id || null, lastError: '', attempts: [] });
       for (const id of ENGINE_ORDER.slice(startIndex)) {
@@ -234,8 +237,13 @@ export function createWhatsAppEngineManager({
     return active.adapter.sendText(chatId, message);
   }
 
+  async function groupAction(chatId, action, payload = {}) {
+    if (!active || typeof active.adapter.groupAction !== 'function') throw new Error('Aksi grup tidak tersedia pada mesin WhatsApp aktif.');
+    return active.adapter.groupAction(chatId, action, payload);
+  }
+
   return {
-    register, connect, failover, disconnect, clearSession, sendText,
+    register, connect, failover, disconnect, clearSession, sendText, groupAction,
     getStatus: () => ({ ...state, attempts: [...state.attempts] })
   };
 }

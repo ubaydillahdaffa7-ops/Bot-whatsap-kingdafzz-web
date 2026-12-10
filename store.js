@@ -44,11 +44,11 @@ async function request(path, options = {}) {
   if (response.status === 204) return null;
   return response.json().catch(() => null);
 }
-export async function loadSession(tenantId, sessionKey) {
+export async function loadSession(tenantId, sessionKey, platform = 'whatsapp') {
   const q = new URLSearchParams({
     select: 'encrypted_payload,metadata',
     user_id: 'eq.' + tenantId,
-    platform: 'eq.whatsapp',
+    platform: 'eq.' + platform,
     session_key: 'eq.' + sessionKey,
     limit: '1'
   });
@@ -56,12 +56,12 @@ export async function loadSession(tenantId, sessionKey) {
   if (!rows?.[0]?.encrypted_payload) return null;
   return decrypt(rows[0].encrypted_payload);
 }
-export async function saveSession(tenantId, sessionKey, payload) {
+export async function saveSession(tenantId, sessionKey, payload, platform = 'whatsapp') {
   const q = new URLSearchParams({ on_conflict: 'user_id,platform,session_key' });
   if (payload == null) {
     const del = new URLSearchParams({
       user_id: 'eq.' + tenantId,
-      platform: 'eq.whatsapp',
+      platform: 'eq.' + platform,
       session_key: 'eq.' + sessionKey
     });
     await request('/rest/v1/dafzz_platform_sessions?' + del.toString(), {
@@ -75,14 +75,41 @@ export async function saveSession(tenantId, sessionKey, payload) {
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify({
       user_id: tenantId,
-      platform: 'whatsapp',
+      platform,
       session_key: sessionKey,
-      encrypted_payload: encrypt(payload),
+      encrypted_payload: JSON.stringify(encrypt(payload)),
       metadata: { engine: sessionKey.split(':')[1], storage: 'encrypted-supabase' },
       updated_at: new Date().toISOString()
     })
   });
 }
+export async function listSessions(tenantId, prefix, platform = 'whatsapp') {
+  const q = new URLSearchParams({
+    select: 'session_key,encrypted_payload,metadata,updated_at',
+    user_id: 'eq.' + tenantId,
+    platform: 'eq.' + platform,
+    session_key: 'like.' + String(prefix || '') + '%',
+    order: 'updated_at.asc',
+    limit: '201'
+  });
+  const rows = await request('/rest/v1/dafzz_platform_sessions?' + q.toString());
+  return (Array.isArray(rows) ? rows : []).map(row => {
+    let envelope = row.encrypted_payload;
+    if (typeof envelope === 'string') envelope = JSON.parse(envelope);
+    return { sessionKey: String(row.session_key || ''), payload: decrypt(envelope), updatedAt: row.updated_at || null };
+  });
+}
+
 export function storageReady() {
   return Boolean(SUPABASE_URL && SERVICE_KEY && /^[a-f0-9]{64}$/i.test(ENCRYPTION_KEY));
+}
+
+
+// Load the encrypted per-tenant application config written by Server 1.
+// The service-role key is server-only; every read is scoped to one user_id.
+export async function loadUserConfig(tenantId) {
+  const q = new URLSearchParams({ select: 'general_config', user_id: 'eq.' + String(tenantId), limit: '1' });
+  const rows = await request('/rest/v1/dafzz_user_configs?' + q.toString());
+  if (!rows?.[0]?.general_config) return null;
+  return decrypt(rows[0].general_config);
 }

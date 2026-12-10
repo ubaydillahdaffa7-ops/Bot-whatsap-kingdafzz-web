@@ -280,6 +280,65 @@ export function createBaileysAdapter({
     if (!socket || !connected) throw new Error('Baileys belum terhubung.');
     return socket.sendMessage(String(chatId), { text: String(message || '').slice(0, 3900) });
   }
+  async function groupAction(chatId, action, payload = {}) {
+    if (!socket || !connected) throw new Error('Baileys belum terhubung.');
+    const jid = String(chatId || '').trim();
+    if (!jid.endsWith('@g.us')) throw new Error('Aksi hanya diizinkan untuk chat grup WhatsApp.');
+    const value = String(action || '').toLowerCase();
+    if (value === 'close' || value === 'open') {
+      await socket.groupSettingUpdate(jid, value === 'close' ? 'announcement' : 'not_announcement');
+      return value === 'close' ? 'Grup ditutup untuk anggota.' : 'Grup dibuka untuk semua anggota.';
+    }
+    if (value === 'settitle') {
+      const title = String(payload.text || '').trim().slice(0, 100);
+      if (!title) throw new Error('Nama grup tidak boleh kosong.');
+      await socket.groupUpdateSubject(jid, title);
+      return 'Nama grup berhasil diperbarui.';
+    }
+    if (value === 'setdesc') {
+      const description = String(payload.text || '').trim().slice(0, 2048);
+      if (!description) throw new Error('Deskripsi grup tidak boleh kosong.');
+      await socket.groupUpdateDescription(jid, description);
+      return 'Deskripsi grup berhasil diperbarui.';
+    }
+    if (['kick', 'promote', 'demote'].includes(value)) {
+      const rawTarget = String(payload.target || '').trim();
+      const target = rawTarget.includes('@') ? rawTarget : rawTarget.replace(/[^0-9]/g, '') + '@s.whatsapp.net';
+      if (!/^\d{8,20}@s\.whatsapp\.net$/.test(target)) throw new Error('Target anggota tidak valid. Gunakan nomor dengan kode negara.');
+      await socket.groupParticipantsUpdate(jid, [target], value === 'kick' ? 'remove' : value);
+      return value === 'kick' ? 'Anggota dikeluarkan dari grup.' : value === 'promote' ? 'Anggota dipromosikan menjadi admin.' : 'Hak admin anggota dicabut.';
+    }
+    if (value === 'tagall' || value === 'hidetag') {
+      const metadata = await socket.groupMetadata(jid);
+      const participants = (metadata?.participants || []).map(item => String(item.id || '')).filter(Boolean);
+      if (!participants.length) throw new Error('Daftar anggota grup tidak tersedia.');
+      const message = String(payload.text || '').trim();
+      const text = [message, ...participants.map(id => '@' + id.split('@')[0].split(':')[0])].filter(Boolean).join('\n').slice(0, 3900);
+      await socket.sendMessage(jid, { text, mentions: participants });
+      return value === 'hidetag' ? 'Pesan pemberitahuan terkirim ke anggota grup.' : 'Semua anggota berhasil ditandai.';
+    }
+    if (value === 'poll') {
+      const question = String(payload.question || '').trim().slice(0, 255);
+      const options = Array.isArray(payload.options) ? payload.options.map(item => String(item).trim().slice(0, 100)).filter(Boolean).slice(0, 12) : [];
+      if (!question || options.length < 2) throw new Error('Polling membutuhkan pertanyaan dan minimal dua opsi.');
+      await socket.sendMessage(jid, { poll: { name: question, values: options, selectableCount: 1 } });
+      return 'Polling berhasil dikirim.';
+    }
+    if (value === 'delete') {
+      const key = payload.messageKey;
+      if (!key || String(key.remoteJid || '') !== jid || !key.id) throw new Error('Referensi pesan yang akan dihapus tidak valid.');
+      await socket.sendMessage(jid, { delete: key });
+      return 'Pesan berhasil dihapus.';
+    }
+    if (value === 'pinmsg' || value === 'unpin') {
+      const key = payload.messageKey;
+      if (!key || String(key.remoteJid || '') !== jid || !key.id) throw new Error('Balas pesan yang ingin dipin atau unpin.');
+      await socket.sendMessage(jid, { pin: { key, type: value === 'pinmsg' ? 1 : 0 } });
+      return value === 'pinmsg' ? 'Pesan berhasil dipin.' : 'Permintaan unpin berhasil dikirim.';
+    }
+    throw new Error('Aksi grup tidak didukung oleh worker.');
+  }
+
   async function clearSession() {
     const tenantId = activeTenantId;
     await stop({ reason: 'logout' });
@@ -289,7 +348,7 @@ export function createBaileysAdapter({
   }
 
   return {
-    start, stop, sendText, clearSession,
+    start, stop, sendText, groupAction, clearSession,
     getStatus: () => ({ engine: 'baileys', connected, status, qr, pairingCode, phoneNumber: linkedPhoneNumber, lastError, running: Boolean(socket) })
   };
 }
